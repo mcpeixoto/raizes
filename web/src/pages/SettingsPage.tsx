@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
-import type { CreatedToken, Role } from '../api/types';
+import type { CreatedInvite, CreatedToken, Invite, InviteRole, Role } from '../api/types';
 import { canEdit, useAuth } from '../auth';
 import { PageHeader, useToast } from '../components/ui';
 import { formatDateTime } from '../format';
@@ -70,6 +70,134 @@ function TreeNameCard() {
       <p id="tree-name-hint" className="hint">
         {t('settings.treeName.hint')}
       </p>
+    </section>
+  );
+}
+
+type InviteState = 'pending' | 'used' | 'expired';
+
+export function inviteState(inv: Pick<Invite, 'used_at' | 'expires_at'>, nowMs = Date.now()): InviteState {
+  if (inv.used_at) return 'used';
+  return Date.parse(inv.expires_at) <= nowMs ? 'expired' : 'pending';
+}
+
+/** Owner only: one-time links for relatives. Nothing is sent from here; the owner copies the link. */
+function InvitesCard() {
+  const { t, lang } = useI18n();
+  const invites = useAsync(() => api.listInvites().catch(() => null), []);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<InviteRole>('viewer');
+  const [created, setCreated] = useState<CreatedInvite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      setCreated(await api.createInvite({ name: name.trim() || null, email: email.trim() || null, role }));
+      setName('');
+      setEmail('');
+      invites.reload();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (invites.data === null) return null;
+  const message = created ? t('invites.messageText', { url: created.url }) : '';
+
+  return (
+    <section className="card" aria-labelledby="invites-h">
+      <h2 id="invites-h">{t('invites.title')}</h2>
+      <p className="muted">{t('invites.help')}</p>
+      <form className="invite-form" onSubmit={create}>
+        <div className="field">
+          <label htmlFor="invite-name">{t('invites.name')}</label>
+          <input id="invite-name" value={name} autoComplete="off" onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="invite-email">{t('invites.email')}</label>
+          <input id="invite-email" type="email" value={email} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="invite-role">{t('invites.role')}</label>
+          <select id="invite-role" value={role} onChange={(e) => setRole(e.target.value as InviteRole)}>
+            <option value="viewer">{t('invites.role.viewer')}</option>
+            <option value="editor">{t('invites.role.editor')}</option>
+          </select>
+        </div>
+        <button type="submit" className="primary" disabled={busy}>
+          {t('invites.create')}
+        </button>
+      </form>
+      {error && <p className="error">{t('common.error', { msg: error })}</p>}
+
+      {created && (
+        <div className="token-once" role="status">
+          <p className="warn">{t('invites.once')}</p>
+          <h3>{t('invites.link')}</h3>
+          <div className="row">
+            <code className="token" data-testid="invite-url">
+              {created.url}
+            </code>
+            <CopyButton text={created.url} label={t('invites.copyLink')} />
+          </div>
+          <h3>{t('invites.message')}</h3>
+          <pre className="snippet wrap" data-testid="invite-message">
+            {message}
+          </pre>
+          <div className="actions">
+            <CopyButton text={message} label={t('invites.copyMessage')} />
+            <button type="button" className="small" onClick={() => setCreated(null)}>
+              {t('common.close')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <h3>{t('invites.list')}</h3>
+      {invites.data && invites.data.length === 0 && <p className="muted">{t('invites.none')}</p>}
+      <ul className="token-list" aria-label={t('invites.list')}>
+        {invites.data?.map((inv) => {
+          const state = inviteState(inv);
+          const label = inv.name ?? inv.email ?? t('invites.unnamed');
+          const date = formatDateTime(state === 'used' ? inv.used_at! : inv.expires_at, lang);
+          return (
+            <li key={inv.id}>
+              <span>
+                <strong>{label}</strong>
+                {inv.name && inv.email && <span className="muted"> {inv.email}</span>}
+                <span className="muted">
+                  {' '}
+                  · {t(`invites.role.${inv.role}` as MsgKey)} · {t(`invites.${state}` as MsgKey, { date })}
+                </span>
+              </span>
+              {state === 'pending' && (
+                <button
+                  type="button"
+                  className="small danger"
+                  onClick={async () => {
+                    if (!window.confirm(t('invites.revokeConfirm', { name: label }))) return;
+                    try {
+                      await api.revokeInvite(inv.id);
+                    } catch (err) {
+                      setError((err as Error).message);
+                    }
+                    invites.reload();
+                  }}
+                >
+                  {t('invites.revoke')}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -181,6 +309,8 @@ export function SettingsPage() {
           ))}
         </ul>
       </section>
+
+      {isOwner && <InvitesCard />}
 
       {isOwner && users.data && (
         <section className="card" aria-labelledby="users-h">

@@ -884,3 +884,10 @@ h2 label { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Family invitations */
+.invite-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--s-2) var(--s-3); align-items: end; }
+.invite-form .field { margin: 0; }
+.invite-form button[type='submit'] { min-height: 2.5rem; }
+.snippet.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.login-card .invite-lede { margin-top: 0; }

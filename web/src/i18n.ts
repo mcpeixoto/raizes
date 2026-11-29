@@ -2,6 +2,7 @@
 import { createContext, createElement, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { enDesign, ptDesign } from './i18n.design';
 import { enEdit, ptEdit } from './i18n.edit';
+import { enInvite, ptInvite } from './i18n.invite';
 
 export type Lang = 'pt' | 'en';
 export const LANGS: Lang[] = ['pt', 'en'];
@@ -9,6 +10,7 @@ const STORAGE_KEY = 'raizes.lang';
 
 const pt = {
   ...ptEdit,
+  ...ptInvite,
   ...ptDesign,
   'app.name': 'Raízes',
   'nav.home': 'Início',
@@ -233,6 +235,7 @@ export type MsgKey = keyof typeof pt;
 const en: Partial<Record<MsgKey, string>> = {
   ...enEdit,
   ...enDesign,
+  ...enInvite,
   'nav.home': 'Home',
   'nav.tree': 'Tree',
   'nav.gallery': 'Gallery',

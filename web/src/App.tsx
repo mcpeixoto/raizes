@@ -11,6 +11,7 @@ import { GalleryPage } from './pages/GalleryPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { ImportPage } from './pages/ImportPage';
+import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { PeoplePage } from './pages/PeoplePage';
 import { PersonPage } from './pages/PersonPage';
@@ -52,6 +53,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/convite/:token" element={<InvitePage />} />
       <Route path="/" element={<RootRoute />} />
       <Route path="/sobre" element={<LandingPage />} />
       <Route path="/tree/:id?" element={<RequireAuth><TreePage /></RequireAuth>} />
