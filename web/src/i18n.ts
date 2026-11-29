@@ -1,5 +1,6 @@
 // Tiny dictionary i18n. pt-PT is the default and the fallback for any key English lacks.
 import { createContext, createElement, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { enDesign, ptDesign } from './i18n.design';
 import { enEdit, ptEdit } from './i18n.edit';
 
 export type Lang = 'pt' | 'en';
@@ -8,6 +9,7 @@ const STORAGE_KEY = 'raizes.lang';
 
 const pt = {
   ...ptEdit,
+  ...ptDesign,
   'app.name': 'Raízes',
   'nav.home': 'Início',
   'nav.tree': 'Árvore',
@@ -230,6 +232,7 @@ export type MsgKey = keyof typeof pt;
 
 const en: Partial<Record<MsgKey, string>> = {
   ...enEdit,
+  ...enDesign,
   'nav.home': 'Home',
   'nav.tree': 'Tree',
   'nav.gallery': 'Gallery',

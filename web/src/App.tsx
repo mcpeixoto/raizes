@@ -1,96 +1,24 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './api/client';
 import type { PublicConfig, User } from './api/types';
 import { AuthContext, useAuth } from './auth';
-import { I18nProvider, useI18n } from './i18n';
+import { Shell } from './components/Shell';
+import { ToastProvider } from './components/ui';
+import { I18nProvider } from './i18n';
 import { LandingPage } from './landing/LandingPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { ImportPage } from './pages/ImportPage';
 import { LoginPage } from './pages/LoginPage';
+import { PeoplePage } from './pages/PeoplePage';
 import { PersonPage } from './pages/PersonPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { StatsPage } from './pages/StatsPage';
+import { SurnamesPage } from './pages/SurnamesPage';
 import { TasksPage } from './pages/TasksPage';
 import { TreePage } from './pages/TreePage';
-
-function Shell({ children }: { children: ReactNode }) {
-  const { t, lang, setLang } = useI18n();
-  const { user, setUser } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [location.pathname]);
-  const openTasks = useOpenTaskCount(location.pathname);
-
-  const links: [string, Parameters<typeof t>[0]][] = [
-    ['/', 'nav.home'],
-    ['/tree', 'nav.tree'],
-    ['/gallery', 'nav.gallery'],
-    ['/tarefas', 'nav.tasks'],
-    ['/historico', 'nav.history'],
-    ['/import', 'nav.import'],
-    ['/settings', 'nav.settings'],
-  ];
-  return (
-    <>
-      <header className="topbar">
-        <NavLink to="/" className="brand">
-          {t('app.name')}
-        </NavLink>
-        <button type="button" className="menu-toggle" aria-expanded={open} aria-controls="main-nav" onClick={() => setOpen(!open)}>
-          {t('nav.menu')}
-        </button>
-        <nav id="main-nav" className={open ? 'open' : ''} aria-label={t('nav.menu')}>
-          {links.map(([to, key]) => (
-            <NavLink key={to} to={to} end={to === '/'}>
-              {t(key)}
-              {to === '/tarefas' && openTasks > 0 && (
-                <span className="badge nav-badge" aria-label={t('nav.tasks.open', { n: openTasks })}>
-                  {openTasks}
-                </span>
-              )}
-            </NavLink>
-          ))}
-          <button type="button" className="link" onClick={() => setLang(lang === 'pt' ? 'en' : 'pt')} aria-label={t('nav.language')}>
-            {lang === 'pt' ? 'EN' : 'PT'}
-          </button>
-          {user && (
-            <button
-              type="button"
-              className="link"
-              onClick={async () => {
-                await api.logout().catch(() => undefined);
-                setUser(null);
-                navigate('/login');
-              }}
-            >
-              {t('nav.logout')}
-            </button>
-          )}
-        </nav>
-      </header>
-      <main className="page">{children}</main>
-    </>
-  );
-}
-
-/** Open research tasks, refreshed on every navigation so the nav badge follows edits. */
-function useOpenTaskCount(pathname: string): number {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let live = true;
-    api.fetchTasks({ status: 'open' }).then(
-      (items) => live && setN(items.length),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [pathname]);
-  return n;
-}
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -133,6 +61,9 @@ export function AppRoutes() {
       <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
       <Route path="/tarefas" element={<RequireAuth><TasksPage /></RequireAuth>} />
       <Route path="/historico" element={<RequireAuth><HistoryPage /></RequireAuth>} />
+      <Route path="/pessoas" element={<RequireAuth><PeoplePage /></RequireAuth>} />
+      <Route path="/apelidos" element={<RequireAuth><SurnamesPage /></RequireAuth>} />
+      <Route path="/estatisticas" element={<RequireAuth><StatsPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -150,13 +81,15 @@ export function App() {
   return (
     <I18nProvider>
       <AuthContext.Provider value={{ user, setUser }}>
-        {ready ? (
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        ) : (
-          <p className="boot">Raízes…</p>
-        )}
+        <ToastProvider>
+          {ready ? (
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          ) : (
+            <p className="boot">Raízes…</p>
+          )}
+        </ToastProvider>
       </AuthContext.Provider>
     </I18nProvider>
   );

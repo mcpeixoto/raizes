@@ -5,6 +5,7 @@ import type { AuditEntry } from '../api/types';
 import { canEdit, useAuth } from '../auth';
 import { actorText, canUndo, describe } from '../auditText';
 import { formatDateTime } from '../format';
+import { EmptyState, PageHeader, Skeleton } from '../components/ui';
 import { useAsync } from '../hooks';
 import { useI18n } from '../i18n';
 
@@ -62,17 +63,16 @@ export function HistoryPage() {
   const items = res.data ?? [];
   return (
     <div className="narrow history-page">
-      <h1>{t('history.title')}</h1>
-      <p className="muted">{t('history.help')}</p>
+      <PageHeader title={t('history.title')} lede={t('history.help')} />
       {notice?.kind === 'ok' && (
         <p className="notice" role="status">
           {notice.text}
         </p>
       )}
       {res.error && <p className="error">{t('common.error', { msg: res.error.message })}</p>}
-      {res.loading && !res.data && <p className="muted">{t('common.loading')}</p>}
-      {res.data && items.length === 0 && <p className="muted">{t(page === 0 ? 'history.empty' : 'common.none')}</p>}
-      <ul className="audit history">
+      {res.loading && !res.data && <Skeleton lines={6} />}
+      {res.data && items.length === 0 && <EmptyState icon="history">{t(page === 0 ? 'history.empty' : 'common.none')}</EmptyState>}
+      <ul className={`audit history${items.length > 0 ? ' card history-list' : ''}`}>
         {items.map((a) => {
           const what = describe(t, a);
           return (

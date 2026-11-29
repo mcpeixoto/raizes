@@ -1,4 +1,5 @@
 import type { TreeData } from '../api/types';
+import { initials } from '../format';
 
 /** The record shape family-chart expects (its `Datum`). */
 export interface ChartDatum {
@@ -46,4 +47,28 @@ export function toChartData(tree: TreeData): ChartDatum[] {
   const i = list.findIndex((d) => d.id === tree.root_id);
   if (i > 0) list.unshift(...list.splice(i, 1));
   return list;
+}
+
+const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ESC[c]);
+}
+
+/**
+ * Inner HTML of one tree card: photo thumbnail or initials, name, life years, and a "me" marker
+ * for the tree's home person. family-chart inserts it as HTML, so every value is escaped.
+ */
+export function cardInnerHtml(d: ChartDatum, opts: { homeId?: string | null; meLabel?: string } = {}): string {
+  const { name, years, avatar, sex } = d.data;
+  const tint = sex === 'F' || sex === 'M' ? sex : 'U';
+  const pic = avatar
+    ? `<img class="tcard-photo" src="${esc(avatar)}" alt="" loading="lazy">`
+    : `<span class="tcard-initials avatar-${tint}" aria-hidden="true">${esc(initials(name))}</span>`;
+  const me = opts.homeId && opts.homeId === d.id ? `<span class="tcard-me">${esc(opts.meLabel ?? 'eu')}</span>` : '';
+  return (
+    `<div class="tcard tcard-${tint}" title="${esc(name)}">${pic}` +
+    `<span class="tcard-text"><span class="tcard-name">${esc(name)}</span>` +
+    (years ? `<span class="tcard-years">${esc(years)}</span>` : '') +
+    `${me}</span></div>`
+  );
 }

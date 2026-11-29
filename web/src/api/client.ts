@@ -20,6 +20,7 @@ import type {
   PersonDetail,
   PersonInput,
   PersonList,
+  PeopleFilters,
   PersonSummary,
   PublicConfig,
   RelationshipType,
@@ -27,6 +28,8 @@ import type {
   Source,
   SourceInput,
   Stats,
+  StatsDetails,
+  SurnameCount,
   TaskInput,
   TaskWithPerson,
   TreeData,
@@ -230,6 +233,13 @@ export const api = {
   fetchAudit: (query: AuditQuery = {}) =>
     request<AuditEntry[] | { items: AuditEntry[] }>('GET', '/api/audit', { query: { ...query } }).then(unwrapItems),
   undoAudit: (id: number) => request<UndoResult>('POST', `/api/audit/${id}/undo`),
+
+  // v0.2 browsing
+  /** `GET /api/people` with the list filters; `living` is sent as "true"/"false". */
+  searchPeople: (f: PeopleFilters = {}) => request<PersonList>('GET', '/api/people', { query: { ...f } }),
+  surnames: () =>
+    request<SurnameCount[] | { items: SurnameCount[] }>('GET', '/api/surnames').then(unwrapItems),
+  statsDetails: () => request<StatsDetails>('GET', '/api/stats/details'),
 
   health: () => request<{ status: string; version: string }>('GET', '/healthz'),
 };

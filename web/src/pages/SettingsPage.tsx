@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { CreatedToken, Role } from '../api/types';
-import { useAuth } from '../auth';
+import { canEdit, useAuth } from '../auth';
+import { PageHeader, useToast } from '../components/ui';
 import { formatDateTime } from '../format';
 import { useAsync } from '../hooks';
 import { useI18n, type MsgKey } from '../i18n';
@@ -37,6 +38,42 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+/** The tree's display name (PATCH /api/settings), shown on the home page. */
+function TreeNameCard() {
+  const { t } = useI18n();
+  const notify = useToast();
+  const settings = useAsync(() => api.getSettings().catch(() => null), []);
+  const [name, setName] = useState<string | null>(null);
+  const value = name ?? settings.data?.tree_name ?? '';
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api.updateSettings({ tree_name: value.trim() || null });
+      notify(t('common.saved'));
+    } catch (err) {
+      notify(t('common.error', { msg: (err as Error).message }), 'error');
+    }
+  }
+  if (settings.data === null) return null;
+  return (
+    <section className="card" aria-labelledby="tree-h">
+      <h2 id="tree-h">{t('settings.tree')}</h2>
+      <form className="row" onSubmit={save}>
+        <label htmlFor="tree-name" className="visually-hidden">
+          {t('settings.treeName')}
+        </label>
+        <input id="tree-name" value={value} placeholder={t('settings.treeName')} aria-describedby="tree-name-hint" onChange={(e) => setName(e.target.value)} />
+        <button type="submit" className="primary">
+          {t('common.save')}
+        </button>
+      </form>
+      <p id="tree-name-hint" className="hint">
+        {t('settings.treeName.hint')}
+      </p>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { t, lang, setLang } = useI18n();
   const { user } = useAuth();
@@ -64,7 +101,9 @@ export function SettingsPage() {
 
   return (
     <div className="narrow">
-      <h1>{t('settings.title')}</h1>
+      <PageHeader title={t('settings.title')} />
+
+      {canEdit(user) && <TreeNameCard />}
 
       <section className="card">
         <h2>
