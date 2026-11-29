@@ -34,6 +34,8 @@ const PRIMARY: [string, MsgKey, IconName][] = [
 ];
 
 const MORE: [string, MsgKey, IconName][] = [
+  ['/leque', 'nav.fan', 'fan'],
+  ['/cronologia', 'nav.timeline', 'calendar'],
   ['/estatisticas', 'nav.stats', 'chart'],
   ['/apelidos', 'nav.surnames', 'letters'],
   ['/historico', 'nav.history', 'history'],

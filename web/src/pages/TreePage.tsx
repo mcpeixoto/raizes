@@ -7,6 +7,7 @@ import { EmptyState, Skeleton } from '../components/ui';
 import { useAsync } from '../hooks';
 import { useI18n } from '../i18n';
 import { cardInnerHtml, toChartData, type ChartDatum } from './treeData';
+import { canvasHeight, dimForTransform, readableFit, type TreeDim } from './treeView';
 import 'family-chart/styles/family-chart.css';
 
 function clampInt(v: string | null, def: number, min: number, max: number): number {
@@ -88,6 +89,12 @@ export function TreePage() {
               <Icon name="target" />
               {t('tree.centreMe')}
             </button>
+          )}
+          {root.data && (
+            <Link className="button small secondary" to={`/leque/${root.data}`}>
+              <Icon name="fan" />
+              {t('nav.fan')}
+            </Link>
           )}
           <button type="button" className="small" onClick={() => controls.current?.fit()}>
             <Icon name="fit" />
@@ -195,6 +202,19 @@ function FamilyChart({ data, up, down, siblings, homeId, meLabel, controls, onOp
             }, DBL_MS);
           });
         const fit = (transition_time = 400) => chart.updateTree({ tree_position: 'fit', transition_time });
+        // The first view, and the one after a resize: size the canvas to the content, then zoom out
+        // only as far as card text stays readable, centred on the root when the tree is wider.
+        const autoView = (transition_time = 0) => {
+          const laid = chart.store.getTree() as unknown as { dim: TreeDim; data: { x: number; y: number; data: { id: string } }[] } | undefined;
+          if (!laid?.dim || !laid.data.length) return;
+          el.style.height = `${canvasHeight(el.clientWidth, window.innerHeight, laid.dim)}px`;
+          const box = chart.svg.getBoundingClientRect();
+          const view = { width: box.width, height: box.height };
+          if (!view.width || !view.height) return;
+          const main = laid.data.find((d) => d.data.id === data[0]?.id) ?? laid.data[0];
+          const t = readableFit(view, laid.dim, main);
+          f3.handlers.treeFit({ svg: chart.svg, svg_dim: view as DOMRect, tree_dim: dimForTransform(view, t) as never, transition_time });
+        };
         controls.current = {
           fit: () => fit(),
           zoom: (amount) => {
@@ -205,17 +225,20 @@ function FamilyChart({ data, up, down, siblings, homeId, meLabel, controls, onOp
             }
           },
         };
-        // Fit after layout settles: family-chart measures the canvas when it fits the tree.
-        requestAnimationFrame(() => !cancelled && chart.updateTree({ initial: true, tree_position: 'fit' }));
+        // Lay out after the canvas has its size, then frame it.
+        requestAnimationFrame(() => {
+          if (cancelled) return;
+          chart.updateTree({ initial: true, tree_position: 'fit' });
+          autoView(0);
+        });
         if (typeof ResizeObserver !== 'undefined') {
-          let first = true;
+          // Our own height change also fires the observer; only a new width needs a new view.
+          let lastWidth = el.clientWidth;
           observer = new ResizeObserver(() => {
-            if (first) {
-              first = false;
-              return;
-            }
+            if (el.clientWidth === lastWidth) return;
+            lastWidth = el.clientWidth;
             clearTimeout(fitTimer);
-            fitTimer = setTimeout(() => !cancelled && fit(0), 150);
+            fitTimer = setTimeout(() => !cancelled && autoView(0), 150);
           });
           observer.observe(el);
         }

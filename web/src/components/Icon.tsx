@@ -28,6 +28,8 @@ const PATHS = {
   arrowRight: 'M5 12h14m-5-5 5 5-5 5',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9c0-3.9 3.1-7 7-7s7 3.1 7 7',
+  fan: 'M3 18a9 9 0 0 1 18 0zM7.5 18a4.5 4.5 0 0 1 9 0M12 9v4.5M5.6 11.6l3.2 3.2M18.4 11.6l-3.2 3.2',
+  print: 'M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z',
 } as const;
 
 export type IconName = keyof typeof PATHS;

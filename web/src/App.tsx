@@ -14,18 +14,22 @@ import { ImportPage } from './pages/ImportPage';
 import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
 import { PeoplePage } from './pages/PeoplePage';
+import { FanPage } from './pages/FanPage';
 import { PersonPage } from './pages/PersonPage';
+import { PrintPersonPage } from './pages/PrintPersonPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatsPage } from './pages/StatsPage';
 import { SurnamesPage } from './pages/SurnamesPage';
 import { TasksPage } from './pages/TasksPage';
+import { TimelinePage } from './pages/TimelinePage';
 import { TreePage } from './pages/TreePage';
 
-function RequireAuth({ children }: { children: ReactNode }) {
+/** `bare` skips the app shell (print layouts). */
+function RequireAuth({ children, bare }: { children: ReactNode; bare?: boolean }) {
   const { user } = useAuth();
   const location = useLocation();
   if (!user) return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
-  return <Shell>{children}</Shell>;
+  return bare ? <>{children}</> : <Shell>{children}</Shell>;
 }
 
 /** `/`: home when logged in; otherwise the landing page if the server enables it, else login. */
@@ -66,6 +70,9 @@ export function AppRoutes() {
       <Route path="/pessoas" element={<RequireAuth><PeoplePage /></RequireAuth>} />
       <Route path="/apelidos" element={<RequireAuth><SurnamesPage /></RequireAuth>} />
       <Route path="/estatisticas" element={<RequireAuth><StatsPage /></RequireAuth>} />
+      <Route path="/leque/:id?" element={<RequireAuth><FanPage /></RequireAuth>} />
+      <Route path="/cronologia" element={<RequireAuth><TimelinePage /></RequireAuth>} />
+      <Route path="/people/:id/imprimir" element={<RequireAuth bare><PrintPersonPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
