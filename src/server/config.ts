@@ -15,6 +15,8 @@ export interface Config {
   trustProxy: boolean;
   version: string;
   webDist: string;
+  /** Show the public landing page (LANDING_ENABLED=1). It never carries tree data. */
+  landingEnabled: boolean;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,5 +52,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: flag(env.TRUST_PROXY, true),
     version: env.RAIZES_VERSION || packageVersion(),
     webDist: resolve(env.WEB_DIST || join(repoRoot, 'web', 'dist')),
+    landingEnabled: flag(env.LANDING_ENABLED, false),
   };
 }

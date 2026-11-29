@@ -85,6 +85,15 @@ export const taskShape = {
 export const taskSchema = z.object(taskShape).strict();
 export const taskPatchSchema = taskSchema.partial().strict();
 
+export const settingsPatchSchema = z
+  .object({
+    home_person_id: idSchema.nullable().optional(),
+    tree_name: z.string().max(200).nullable().optional(),
+  })
+  .strict();
+
+export const peopleSortSchema = z.enum(['name', 'birth', '-birth', 'updated']);
+
 export const mediaTargetShape = {
   person_id: idSchema.optional(),
   family_id: idSchema.optional(),

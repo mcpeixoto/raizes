@@ -29,6 +29,7 @@ Or with Docker: `docker compose up -d` (see `docker-compose.yml`).
 The first account created with `user:create` is an owner; later ones default to viewer.
 Configuration is by environment (see `.env.example`): `PORT`, `DATA_DIR`, `PUBLIC_URL`,
 `COOKIE_SECURE=1` behind HTTPS, and `TRUST_PROXY=0` if the server is exposed without a reverse proxy.
+`LANDING_ENABLED=1` shows a public landing page to logged-out visitors; it carries no tree data.
 
 ## Ligar ao Claude (MCP)
 
