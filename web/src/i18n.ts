@@ -3,6 +3,7 @@ import { createContext, createElement, useCallback, useContext, useMemo, useStat
 import { enDesign, ptDesign } from './i18n.design';
 import { enEdit, ptEdit } from './i18n.edit';
 import { enInvite, ptInvite } from './i18n.invite';
+import { enViz, ptViz } from './i18n.viz';
 
 export type Lang = 'pt' | 'en';
 export const LANGS: Lang[] = ['pt', 'en'];
@@ -12,6 +13,7 @@ const pt = {
   ...ptEdit,
   ...ptInvite,
   ...ptDesign,
+  ...ptViz,
   'app.name': 'Raízes',
   'nav.home': 'Início',
   'nav.tree': 'Árvore',
@@ -236,6 +238,7 @@ const en: Partial<Record<MsgKey, string>> = {
   ...enEdit,
   ...enDesign,
   ...enInvite,
+  ...enViz,
   'nav.home': 'Home',
   'nav.tree': 'Tree',
   'nav.gallery': 'Gallery',

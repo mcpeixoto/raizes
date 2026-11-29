@@ -142,6 +142,10 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
                 <Icon name="tree" />
                 {t('person.viewTree')}
               </Link>
+              <Link className="button" to={`/people/${person.id}/imprimir?auto=1`}>
+                <Icon name="print" />
+                {t('print.action')}
+              </Link>
               {editable && (
                 <>
                   <button type="button" onClick={() => setEditing(true)}>

@@ -702,7 +702,8 @@ a.stat-accent:hover { color: var(--accent-ink); }
 .tree-zoom button { border: 0; border-radius: 0; min-height: 2.4rem; min-width: 2.4rem; padding: 0; background: none; }
 .tree-zoom button + button { border-top: 1px solid var(--line); }
 .tree-canvas.f3 {
-  height: calc(100vh - var(--topbar-h) - 210px); min-height: 420px;
+  /* TreePage sets the height from the laid-out tree (treeView.canvasHeight); this is the start. */
+  height: 520px; min-height: 520px; max-height: max(520px, 80vh);
   border-radius: var(--r-lg); border: 1px solid var(--line);
   background-color: var(--surface-2);
   background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px);
@@ -714,7 +715,6 @@ a.stat-accent:hover { color: var(--accent-ink); }
   --background-color: transparent;
   --text-color: var(--ink);
 }
-@media (max-width: 767px) { .tree-canvas.f3 { height: calc(100vh - 230px); min-height: 360px; } }
 /* family-chart names its card element .card; undo the app card look there. */
 .tree-canvas.f3 .card { cursor: pointer; background: none; border: 0; padding: 0; margin: 0; box-shadow: none; border-radius: 0; }
 .tree-canvas.f3 .card-inner { cursor: pointer; }
@@ -874,6 +874,95 @@ h2 label { font: inherit; color: inherit; }
 .history-text { flex: 1; min-width: min(14rem, 100%); overflow-wrap: anywhere; }
 .history-error { display: block; font-size: var(--fs-sm); margin-top: var(--s-1); }
 .history-list { padding: var(--s-2) var(--s-5); }
+
+/* ---------- Ancestor fan ---------- */
+.fan-page { display: flex; flex-direction: column; }
+.fan-stage {
+  margin: 0; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+  box-shadow: var(--sh-1);
+}
+.fan { display: block; width: 100%; height: auto; max-height: calc(100vh - var(--topbar-h) - 180px); margin: 0 auto; overflow: visible; }
+.fan-seg { stroke: var(--surface); stroke-width: 1.5; }
+.fan-empty { fill: var(--surface-2); stroke: var(--line); stroke-dasharray: 3 3; opacity: 0.7; }
+.fan-person { cursor: pointer; outline: none; }
+.fan-person.sex-M .fan-seg { fill: var(--male); }
+.fan-person.sex-F .fan-seg { fill: var(--female); }
+.fan-person.sex-U .fan-seg { fill: var(--unknown); }
+.fan-person.fan-root .fan-seg { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.fan-person:hover .fan-seg { filter: brightness(0.95); stroke: var(--accent); }
+.fan-person:focus-visible .fan-seg { stroke: var(--accent); stroke-width: 3; }
+.fan-person text { font-family: var(--sans); fill: var(--ink); pointer-events: none; }
+.fan-person.sex-M .fan-years { fill: var(--male-ink); }
+.fan-person.sex-F .fan-years { fill: var(--female-ink); }
+.fan-name { font-weight: 600; }
+.fan-years { fill: var(--ink-soft); font-variant-numeric: tabular-nums; font-size: 0.88em; }
+.fan-stage { overflow-x: auto; }
+/* Phones: keep names legible and let the fan scroll sideways. */
+@media (max-width: 520px) { .fan-stage { padding: var(--s-2); } .fan { min-width: 620px; } }
+
+/* ---------- Family timeline ---------- */
+.timeline-filters { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); align-items: flex-end; }
+.timeline-filters .field { margin-bottom: 0; }
+.timeline-filters select { width: auto; min-width: 12rem; }
+.field-label { font-size: var(--fs-sm); color: var(--ink-soft); font-weight: 500; }
+.timeline-count { margin: var(--s-4) 0 var(--s-2); font-size: var(--fs-sm); }
+.family-timeline .decade { margin-bottom: var(--s-4); }
+.decade-head {
+  position: sticky; top: var(--topbar-h); z-index: 1; margin: 0 0 var(--s-2); padding: var(--s-2) 0;
+  font: 600 var(--fs-md) var(--serif); color: var(--accent);
+  background: var(--paper); border-bottom: 1px solid var(--line);
+}
+.family-timeline .timeline li { grid-template-columns: 8rem 1fr; }
+.family-timeline .tl-body a { text-decoration: none; font-weight: 500; }
+.family-timeline .tl-body a:hover { text-decoration: underline; }
+/* Below 768 px the search drops to a second row of the top bar. */
+@media (max-width: 767px) { .decade-head { top: calc(var(--topbar-h) + 3.5rem); } }
+@media (max-width: 520px) { .family-timeline .timeline li { grid-template-columns: 1fr; } }
+
+/* ---------- Printable person sheet ---------- */
+.print-page { max-width: 210mm; margin: 0 auto; padding: var(--s-5) var(--gutter); background: var(--paper); min-height: 100vh; }
+.print-toolbar { display: flex; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-4); }
+.print-sheet {
+  background: #fff; color: #1f2a24; border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--sh-2);
+  padding: 18mm 16mm; font-size: 10.5pt; line-height: 1.45;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.print-sheet h1 { font: 600 24pt / 1.15 var(--serif); margin: 0; color: #1f2a24; }
+.print-sheet h2 {
+  font: 600 12pt var(--serif); color: #2f5d50; margin: 6mm 0 2mm; padding-bottom: 1mm; border-bottom: 1px solid #d4c9b3;
+  break-after: avoid;
+}
+.print-sheet section { break-inside: avoid-page; }
+.print-sheet .muted { color: #59625b; }
+.print-head { display: flex; gap: 6mm; align-items: center; }
+.print-photo img, .print-photo .avatar { width: 32mm; height: 32mm; border-radius: 50%; object-fit: cover; }
+.print-photo .avatar { display: inline-flex; align-items: center; justify-content: center; font-size: 16pt; }
+.print-years { margin: 1mm 0 0; font-size: 13pt; color: #59625b; font-variant-numeric: tabular-nums; }
+.print-sheet .facts { display: grid; grid-template-columns: 1fr; gap: 1mm 0; margin: 0; }
+.print-fact { display: grid; grid-template-columns: 34mm 1fr; gap: 4mm; }
+.print-fact dt { color: #59625b; font-weight: 500; }
+.print-fact dd { margin: 0; }
+.print-children { margin-top: 0.5mm; color: #59625b; }
+.print-events { width: 100%; border-collapse: collapse; }
+.print-events th { text-align: left; font-weight: 500; color: #59625b; width: 34mm; padding: 0.8mm 4mm 0.8mm 0; vertical-align: top; font-variant-numeric: tabular-nums; }
+.print-events td { padding: 0.8mm 0; }
+.print-events tr { break-inside: avoid; }
+.print-sources { margin: 0; padding-left: 5mm; }
+.print-sources li { margin-bottom: 1mm; }
+.print-url { font-size: 9pt; color: #59625b; overflow-wrap: anywhere; }
+.print-foot { margin-top: 8mm; padding-top: 2mm; border-top: 1px solid #e6dfd0; font-size: 8.5pt; color: #8b9089; }
+@media (max-width: 640px) { .print-sheet { padding: var(--s-5) var(--s-4); } .print-fact { grid-template-columns: 1fr; gap: 0; } }
+
+@page { size: A4; margin: 14mm 14mm 16mm; }
+@media print {
+  html, body { background: #fff !important; }
+  .no-print, .topbar, .skip-link, .toasts { display: none !important; }
+  .page { padding: 0; max-width: none; }
+  .print-page { padding: 0; max-width: none; min-height: 0; background: #fff; }
+  .print-sheet { border: 0; box-shadow: none; border-radius: 0; padding: 0; }
+  .print-sheet a { color: inherit; text-decoration: none; }
+  .print-head { break-after: avoid; }
+}
 
 /* ---------- Motion ---------- */
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }

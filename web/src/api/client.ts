@@ -254,6 +254,21 @@ export const api = {
     request<SurnameCount[] | { items: SurnameCount[] }>('GET', '/api/surnames').then(unwrapItems),
   statsDetails: () => request<StatsDetails>('GET', '/api/stats/details'),
 
+  // v0.3 visual pages: the timeline reads every event and the families they belong to.
+  listEvents: (query: { person_id?: string; family_id?: string } = {}) =>
+    request<EventRec[] | { items: EventRec[] }>('GET', '/api/events', { query }).then(unwrapItems),
+  getFamily: (id: string) => request<Family>('GET', `/api/families/${enc(id)}`),
+  /** Every person matching `f`, fetched 1000 at a time (the API's page limit), up to `cap`. */
+  allPeople: async (f: PeopleFilters = {}, cap = 20000) => {
+    const items: PersonSummary[] = [];
+    for (let offset = 0; offset < cap; offset += 1000) {
+      const page = await request<PersonList>('GET', '/api/people', { query: { ...f, limit: 1000, offset } });
+      items.push(...page.items);
+      if (page.items.length < 1000 || items.length >= page.total) break;
+    }
+    return items;
+  },
+
   health: () => request<{ status: string; version: string }>('GET', '/healthz'),
 };
 
