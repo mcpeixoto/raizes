@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api/client';
-import type { User } from './api/types';
+import type { PublicConfig, User } from './api/types';
 import { AuthContext, useAuth } from './auth';
 import { I18nProvider, useI18n } from './i18n';
+import { LandingPage } from './landing/LandingPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { HomePage } from './pages/HomePage';
 import { ImportPage } from './pages/ImportPage';
@@ -72,11 +73,33 @@ function RequireAuth({ children }: { children: ReactNode }) {
   return <Shell>{children}</Shell>;
 }
 
+/** `/`: home when logged in; otherwise the landing page if the server enables it, else login. */
+function RootRoute() {
+  const { user } = useAuth();
+  const [config, setConfig] = useState<PublicConfig | null | undefined>(undefined);
+  useEffect(() => {
+    if (user) return;
+    let alive = true;
+    api.getPublicConfig().then(
+      (c) => alive && setConfig(c),
+      () => alive && setConfig(null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [user]);
+  if (user) return <RequireAuth><HomePage /></RequireAuth>;
+  if (config === undefined) return <p className="boot">Raízes…</p>;
+  if (config?.landing_enabled) return <LandingPage config={config} />;
+  return <RequireAuth><HomePage /></RequireAuth>;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
+      <Route path="/" element={<RootRoute />} />
+      <Route path="/sobre" element={<LandingPage />} />
       <Route path="/tree/:id?" element={<RequireAuth><TreePage /></RequireAuth>} />
       <Route path="/people/:id" element={<RequireAuth><PersonPage /></RequireAuth>} />
       <Route path="/gallery" element={<RequireAuth><GalleryPage /></RequireAuth>} />

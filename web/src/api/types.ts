@@ -232,3 +232,10 @@ export type SourceInput = Partial<Omit<Source, 'id' | 'created_at'>> & { title: 
 export type CitationInput = Partial<Omit<Citation, 'id' | 'created_at'>> & { source_id: string };
 
 export type MediaPatch = Partial<Pick<Media, 'title' | 'description' | 'date' | 'place'>>;
+
+/** `GET /api/public/config`: needs no login and never carries tree data. */
+export interface PublicConfig {
+  landing_enabled: boolean;
+  version: string;
+  repo_url: string;
+}
