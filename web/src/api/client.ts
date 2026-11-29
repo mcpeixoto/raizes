@@ -19,6 +19,7 @@ import type {
   PersonInput,
   PersonList,
   PersonSummary,
+  PublicConfig,
   RelationshipType,
   ResearchTask,
   Source,
@@ -205,6 +206,9 @@ export const api = {
   revokeToken: (id: string) => request<void>('DELETE', `/api/tokens/${enc(id)}`),
   /** Not in the spec's endpoint list yet; the settings page hides the section when it fails. */
   listUsers: () => request<User[] | { items: User[] }>('GET', '/api/users').then((r) => (Array.isArray(r) ? r : r.items)),
+
+  /** Public, no login: never triggers the 401 redirect. */
+  getPublicConfig: () => request<PublicConfig>('GET', '/api/public/config', { allow401: true }),
 
   health: () => request<{ status: string; version: string }>('GET', '/healthz'),
 };
