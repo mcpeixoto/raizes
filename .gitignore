@@ -11,3 +11,6 @@ data/
 .env.*
 !.env.example
 private/
+.claude/
+!src/**/__fixtures__/*.ged
+node_modules
