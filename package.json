@@ -1,0 +1,36 @@
+{
+  "name": "raizes",
+  "version": "0.1.0",
+  "description": "Self-hosted, open-source family tree with GEDCOM import, photos, kinship and an MCP server",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "raizes-mcp": "dist/mcp/stdio.js"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server/main.ts",
+    "build": "tsc -p tsconfig.build.json && npm --prefix web run build",
+    "start": "node dist/server/main.js",
+    "typecheck": "tsc --noEmit && npm --prefix web run typecheck",
+    "test": "vitest run",
+    "user:create": "tsx src/server/cli.ts user:create"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "better-sqlite3": "^13.2.0",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

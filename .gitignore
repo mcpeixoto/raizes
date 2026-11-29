@@ -1,0 +1,13 @@
+node_modules/
+dist/
+web/dist/
+data/
+*.db
+*.db-*
+*.ged
+*.gedcom
+*.zip
+.env
+.env.*
+!.env.example
+private/

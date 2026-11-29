@@ -1,0 +1,195 @@
+// Shared contract between core, server, MCP and web. See docs/spec.md.
+// web/src/api/types.ts mirrors the JSON shapes below; keep them in step.
+
+export type Sex = 'M' | 'F' | 'U';
+export type FamilyKind = 'married' | 'partners' | 'unknown';
+export type ChildRelation = 'birth' | 'adopted' | 'step' | 'foster' | 'unknown';
+export type Role = 'owner' | 'editor' | 'viewer';
+export type TaskStatus = 'open' | 'doing' | 'done';
+
+export interface ExternalIds {
+  myheritage?: string;
+  familysearch?: string;
+  ancestry?: string;
+  gedcom_xref?: string;
+  [k: string]: string | undefined;
+}
+
+export interface Person {
+  id: string;
+  given_names: string | null;
+  surname: string | null;
+  birth_surname: string | null;
+  nickname: string | null;
+  sex: Sex;
+  birth_date: string | null;
+  birth_date_sort: number | null;
+  birth_place: string | null;
+  death_date: string | null;
+  death_date_sort: number | null;
+  death_place: string | null;
+  is_living: boolean | null;
+  occupation: string | null;
+  bio: string | null;
+  external_ids: ExternalIds;
+  primary_media_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PersonInput = Partial<Omit<Person, 'id' | 'created_at' | 'updated_at' | 'birth_date_sort' | 'death_date_sort'>>;
+
+export interface PersonSummary {
+  id: string;
+  display_name: string; // "Given Surname"
+  sex: Sex;
+  birth_year: number | null;
+  death_year: number | null;
+  birth_place: string | null;
+  is_living: boolean | null;
+  photo_url: string | null; // "/media/<file>" of primary media
+}
+
+export interface Family {
+  id: string;
+  partner1_id: string | null;
+  partner2_id: string | null;
+  kind: FamilyKind;
+  marriage_date: string | null;
+  marriage_date_sort: number | null;
+  marriage_place: string | null;
+  divorce_date: string | null;
+  notes: string | null;
+  external_ids: ExternalIds;
+  children: { child_id: string; relation: ChildRelation; sort_order: number }[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EventRec {
+  id: string;
+  person_id: string | null;
+  family_id: string | null;
+  type: string; // GEDCOM tag
+  custom_type: string | null;
+  date: string | null;
+  date_sort: number | null;
+  place: string | null;
+  description: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Media {
+  id: string;
+  sha256: string;
+  file_name: string; // relative to DATA_DIR/media
+  original_name: string | null;
+  mime: string;
+  size: number;
+  title: string | null;
+  description: string | null;
+  date: string | null;
+  date_sort: number | null;
+  place: string | null;
+  url: string; // "/media/<file_name>"
+  created_at: string;
+}
+
+export interface Source {
+  id: string;
+  title: string;
+  author: string | null;
+  publication: string | null;
+  repository: string | null;
+  url: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface Citation {
+  id: string;
+  source_id: string;
+  person_id: string | null;
+  family_id: string | null;
+  event_id: string | null;
+  page: string | null;
+  quality: number | null;
+  text: string | null;
+  created_at: string;
+}
+
+export interface ResearchTask {
+  id: string;
+  person_id: string | null;
+  title: string;
+  status: TaskStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PersonDetail {
+  person: Person;
+  parents: PersonSummary[];
+  families: { family: Family; partner: PersonSummary | null; children: PersonSummary[] }[];
+  siblings: (PersonSummary & { half: boolean })[];
+  events: EventRec[];
+  media: Media[];
+  citations: (Citation & { source: Source })[];
+  tasks: ResearchTask[];
+}
+
+export interface TreeData {
+  root_id: string;
+  people: PersonSummary[];
+  families: { id: string; partner1_id: string | null; partner2_id: string | null; children: string[] }[];
+}
+
+export interface Kinship {
+  kind: 'self' | 'blood' | 'spouse' | 'in-law' | 'none';
+  path: string[];
+  common_ancestors: string[];
+  generations: [number, number] | null;
+  label_pt: string;
+  label_en: string;
+}
+
+export interface ImportReport {
+  created: number;
+  updated: number;
+  families_created: number;
+  conflicts: number;
+  media_imported: number;
+  media_missing: number;
+  warnings: string[];
+}
+
+export interface Stats {
+  people: number;
+  families: number;
+  media: number;
+  sources: number;
+  living: number;
+  earliest_year: number | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  action: 'create' | 'update' | 'delete' | 'merge' | 'import';
+  entity: string;
+  entity_id: string | null;
+  before: unknown;
+  after: unknown;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string | null;
+  role: Role;
+  created_at: string;
+}
