@@ -5,6 +5,8 @@ import type { PersonDetail, PersonSummary, ResearchTask, TaskStatus } from '../a
 import { canEdit, useAuth } from '../auth';
 import { AddRelative } from '../components/AddRelative';
 import { Avatar } from '../components/Avatar';
+import { Icon } from '../components/Icon';
+import { EmptyState, PageSkeleton, useToast } from '../components/ui';
 import { CitationsEditor } from '../components/CitationsEditor';
 import { DuplicatesPanel } from '../components/DuplicatesPanel';
 import { EditMarriage } from '../components/FamilyEdit';
@@ -26,8 +28,13 @@ export function PersonPage() {
   const { id = '' } = useParams();
   const { t } = useI18n();
   const res = useAsync(() => api.getPerson(id), [id]);
-  if (res.loading && !res.data) return <p className="muted">{t('common.loading')}</p>;
-  if (res.error) return <p className="error">{res.error instanceof ApiError && res.error.status === 404 ? t('person.notFound') : t('common.error', { msg: res.error.message })}</p>;
+  if (res.loading && !res.data) return <PageSkeleton />;
+  if (res.error)
+    return res.error instanceof ApiError && res.error.status === 404 ? (
+      <EmptyState icon="user" title={t('person.notFound')} actions={<Link className="button" to="/pessoas">{t('nav.people')}</Link>} />
+    ) : (
+      <p className="error">{t('common.error', { msg: res.error.message })}</p>
+    );
   if (!res.data) return null;
   return <PersonView detail={res.data} reload={res.reload} />;
 }
@@ -36,6 +43,7 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
   const { t } = useI18n();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const notify = useToast();
   const editable = canEdit(user);
   const { person } = detail;
   const name = personName(person);
@@ -59,116 +67,111 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
     return m;
   }, [detail, person.id, name]);
 
-  async function run(fn: () => Promise<unknown>) {
+  async function run(fn: () => Promise<unknown>, done?: string) {
     setError(null);
     try {
       await fn();
       reload();
+      if (done) notify(done);
     } catch (e) {
       setError((e as Error).message);
+      notify(t('common.error', { msg: (e as Error).message }), 'error');
     }
   }
 
   async function upload(file: File) {
     setUploading(true);
-    await run(() => api.uploadMedia(file, { person_id: person.id, is_primary: true, title: name }));
+    await run(() => api.uploadMedia(file, { person_id: person.id, is_primary: true, title: name }), t('common.saved'));
     setUploading(false);
     if (fileRef.current) fileRef.current.value = '';
   }
 
   function unlink(other: PersonSummary) {
     if (!window.confirm(t('family.remove.confirm', { a: name, b: other.display_name }))) return;
-    void run(() => api.removeRelationship(person.id, other.id));
+    void run(() => api.removeRelationship(person.id, other.id), t('common.saved'));
   }
   const removeFn = editable ? unlink : undefined;
 
+  const years = person.birth_date_sort || person.death_date_sort ? lifeYears(person.birth_date_sort, person.death_date_sort) : '';
+  const places = [person.birth_place, person.death_place && person.death_place !== person.birth_place ? person.death_place : null].filter(Boolean).join(' → ');
+  const hasFacts = person.birth_date || person.birth_place || person.death_date || person.death_place || person.birth_surname || person.occupation || person.is_living;
+
   return (
     <article className="person">
-      <header className="person-head">
-        <div className="person-photo">
-          {primary ? (
-            <button type="button" className="plain" onClick={() => setLightbox(detail.media.indexOf(primary))} aria-label={name}>
-              <img src={primary.url} alt={name} />
-            </button>
-          ) : (
-            <Avatar name={name} sex={person.sex} size={128} />
-          )}
-          {editable && (
-            <label className="button small">
-              {uploading ? t('person.uploading') : t('person.uploadPhoto')}
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                className="visually-hidden"
-                onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
-              />
-            </label>
-          )}
-        </div>
-        <div className="person-title">
-          <h1>{name}</h1>
-          {person.nickname && <p className="muted">“{person.nickname}”</p>}
-          <KinshipToMe home={home} personId={person.id} />
-          <dl className="facts">
-            {(person.birth_date || person.birth_place) && (
-              <>
-                <dt>{t('person.born')}</dt>
-                <dd>{[person.birth_date, person.birth_place].filter(Boolean).join(', ')}</dd>
-              </>
+      <header className={`person-band sex-${person.sex}`}>
+        <div className="person-head">
+          <div className="person-photo">
+            {primary ? (
+              <button type="button" className="plain" onClick={() => setLightbox(detail.media.indexOf(primary))} aria-label={name}>
+                <img src={primary.url} alt={name} />
+              </button>
+            ) : (
+              <Avatar name={name} sex={person.sex} size={168} />
             )}
-            {(person.death_date || person.death_place) && (
-              <>
-                <dt>{t('person.died')}</dt>
-                <dd>{[person.death_date, person.death_place].filter(Boolean).join(', ')}</dd>
-              </>
-            )}
-            {person.birth_surname && (
-              <>
-                <dt>{t('person.birthSurname')}</dt>
-                <dd>{person.birth_surname}</dd>
-              </>
-            )}
-            {person.occupation && (
-              <>
-                <dt>{t('person.occupation')}</dt>
-                <dd>{person.occupation}</dd>
-              </>
-            )}
-            {person.is_living && (
-              <>
-                <dt>{t('person.living')}</dt>
-                <dd>{t('common.yes')}</dd>
-              </>
-            )}
-          </dl>
-          <div className="actions">
-            <Link className="button" to={`/tree/${person.id}`}>
-              {t('person.viewTree')}
-            </Link>
             {editable && (
-              <>
-                <button type="button" onClick={() => setEditing(true)}>
-                  {t('common.edit')}
-                </button>
-                {home !== person.id && (
-                  <button type="button" onClick={() => run(() => setHome(person.id))}>
-                    {t('me.set')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="danger"
-                  onClick={async () => {
-                    if (!window.confirm(t('person.delete.confirm'))) return;
-                    await api.deletePerson(person.id);
-                    navigate('/');
-                  }}
-                >
-                  {t('common.delete')}
-                </button>
-              </>
+              <label className="button small ghost">
+                {uploading ? t('person.uploading') : t('person.uploadPhoto')}
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  className="visually-hidden"
+                  onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
+                />
+              </label>
             )}
+          </div>
+          <div className="person-title">
+            <h1>{name}</h1>
+            {person.nickname && <p className="person-nick">“{person.nickname}”</p>}
+            {(years || places || person.occupation) && (
+              <p className="person-lifespan">
+                {years && <span className="years">{years}</span>}
+                {places && (
+                  <span>
+                    <Icon name="pin" />
+                    {places}
+                  </span>
+                )}
+                {person.occupation && <span>{person.occupation}</span>}
+              </p>
+            )}
+            <KinshipToMe home={home} personId={person.id} />
+            <div className="actions">
+              <Link className="button primary" to={`/tree/${person.id}`}>
+                <Icon name="tree" />
+                {t('person.viewTree')}
+              </Link>
+              {editable && (
+                <>
+                  <button type="button" onClick={() => setEditing(true)}>
+                    <Icon name="edit" />
+                    {t('common.edit')}
+                  </button>
+                  {home !== person.id && (
+                    <button type="button" className="ghost" onClick={() => run(() => setHome(person.id), t('common.saved'))}>
+                      {t('me.set')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost danger"
+                    onClick={async () => {
+                      if (!window.confirm(t('person.delete.confirm'))) return;
+                      try {
+                        await api.deletePerson(person.id);
+                        notify(t('common.deleted'));
+                        navigate('/');
+                      } catch (e) {
+                        notify(t('common.error', { msg: (e as Error).message }), 'error');
+                      }
+                    }}
+                  >
+                    {t('common.delete')}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -185,6 +188,7 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
               await api.updatePerson(person.id, input);
               setEditing(false);
               reload();
+              notify(t('common.saved'));
             }}
           />
         </section>
@@ -192,7 +196,43 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
 
       <div className="person-grid">
         <div className="person-main">
-          <DuplicatesPanel detail={detail} editable={editable} onMerged={reload} />
+          {hasFacts && (
+            <section className="card" aria-labelledby="facts-h">
+              <h2 id="facts-h">{t('person.facts')}</h2>
+              <dl className="facts">
+                {(person.birth_date || person.birth_place) && (
+                  <>
+                    <dt>{t('person.born')}</dt>
+                    <dd>{[person.birth_date, person.birth_place].filter(Boolean).join(', ')}</dd>
+                  </>
+                )}
+                {(person.death_date || person.death_place) && (
+                  <>
+                    <dt>{t('person.died')}</dt>
+                    <dd>{[person.death_date, person.death_place].filter(Boolean).join(', ')}</dd>
+                  </>
+                )}
+                {person.birth_surname && (
+                  <>
+                    <dt>{t('person.birthSurname')}</dt>
+                    <dd>{person.birth_surname}</dd>
+                  </>
+                )}
+                {person.occupation && (
+                  <>
+                    <dt>{t('person.occupation')}</dt>
+                    <dd>{person.occupation}</dd>
+                  </>
+                )}
+                {person.is_living && (
+                  <>
+                    <dt>{t('person.living')}</dt>
+                    <dd>{t('common.yes')}</dd>
+                  </>
+                )}
+              </dl>
+            </section>
+          )}
 
           {person.bio && (
             <section className="card">
@@ -204,7 +244,7 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
           <section className="card" aria-labelledby="timeline-h">
             <h2 id="timeline-h">{t('person.timeline')}</h2>
             {events.length === 0 ? (
-              <p className="muted">{t('common.none')}</p>
+              <EmptyState compact>{t('common.none')}</EmptyState>
             ) : (
               <ol className="timeline" data-testid="timeline">
                 {events.map((e) => (
@@ -270,15 +310,23 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
             {editable && <AddRelative personId={person.id} surname={person.surname} onAdded={reload} />}
           </section>
 
-          <KinshipPicker personId={person.id} personName={name} known={known} />
-
           <TaskList tasks={detail.tasks} personId={person.id} editable={editable} run={run} />
+
+          <DuplicatesPanel detail={detail} editable={editable} onMerged={reload} />
+
+          <KinshipPicker personId={person.id} personName={name} known={known} />
         </aside>
       </div>
 
       {lightbox !== null && <Lightbox items={detail.media} index={lightbox} onIndex={setLightbox} onClose={() => setLightbox(null)} />}
     </article>
   );
+}
+
+/** "1901–1980" from GEDCOM sort keys (YYYYMMDD); unknown ends stay open. */
+function lifeYears(birth: number | null, death: number | null): string {
+  const y = (v: number | null) => (v && v > 0 ? String(Math.floor(v / 10000)) : '');
+  return `${y(birth) || '?'}–${y(death)}`;
 }
 
 function familyNote(t: ReturnType<typeof useI18n>['t'], f: PersonDetail['families'][number]['family']): string | undefined {

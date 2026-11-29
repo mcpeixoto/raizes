@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { PersonSummary } from '../api/types';
 import { Lightbox, MediaGrid } from '../components/Lightbox';
 import { PersonPicker } from '../components/PersonPicker';
+import { EmptyState, PageHeader, Skeleton } from '../components/ui';
 import { useAsync } from '../hooks';
 import { useI18n } from '../i18n';
 
@@ -15,7 +16,7 @@ export function GalleryPage() {
   const items = media.data ?? [];
   return (
     <div>
-      <h1>{t('gallery.title')}</h1>
+      <PageHeader title={t('gallery.title')} />
       <div className="row gallery-filter">
         <PersonPicker label={t('gallery.filter')} onPick={setPerson} />
         {person && (
@@ -27,9 +28,9 @@ export function GalleryPage() {
           </p>
         )}
       </div>
-      {media.loading && !media.data && <p className="muted">{t('common.loading')}</p>}
+      {media.loading && !media.data && <Skeleton lines={3} />}
       {media.error && <p className="error">{t('common.error', { msg: media.error.message })}</p>}
-      {media.data && items.length === 0 && <p className="muted">{t('gallery.empty')}</p>}
+      {media.data && items.length === 0 && <EmptyState icon="image">{t('gallery.empty')}</EmptyState>}
       <MediaGrid items={items} onOpen={setOpen} />
       {open !== null && <Lightbox items={items} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}
     </div>

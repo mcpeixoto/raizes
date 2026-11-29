@@ -262,3 +262,36 @@ export interface UndoResult {
 }
 
 export type FamilyPatch = Partial<Pick<Family, 'kind' | 'marriage_date' | 'marriage_place' | 'divorce_date' | 'notes'>>;
+
+// v0.2 browsing: people filters, surname index, statistics.
+
+export type PeopleSort = 'name' | 'birth' | '-birth' | 'updated';
+
+export interface PeopleFilters {
+  q?: string;
+  surname?: string;
+  place?: string;
+  born_from?: number;
+  born_to?: number;
+  living?: boolean;
+  sort?: PeopleSort;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SurnameCount {
+  surname: string;
+  count: number;
+}
+
+export interface StatsDetails {
+  by_decade: { decade: number; births: number; deaths: number }[];
+  top_surnames: SurnameCount[];
+  top_places: { place: string; count: number }[];
+  avg_lifespan: number | null;
+  oldest_ancestors: PersonSummary[];
+  longest_lived: (PersonSummary & { age: number })[];
+  max_generations: number;
+  tasks_open: number;
+  conflicts_open: number;
+}

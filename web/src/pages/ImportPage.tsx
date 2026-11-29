@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api/client';
 import type { ImportReport } from '../api/types';
 import { canEdit, useAuth } from '../auth';
+import { Icon } from '../components/Icon';
+import { PageHeader, useToast } from '../components/ui';
 import { useI18n, type MsgKey } from '../i18n';
 
 export function ImportPage() {
@@ -12,6 +14,7 @@ export function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const notify = useToast();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -21,8 +24,10 @@ export function ImportPage() {
     setReport(null);
     try {
       setReport(await api.importFile(file, mode));
+      notify(t('import.report'));
     } catch (err) {
       setError((err as Error).message);
+      notify(t('common.error', { msg: (err as Error).message }), 'error');
     } finally {
       setBusy(false);
     }
@@ -41,7 +46,7 @@ export function ImportPage() {
 
   return (
     <div className="narrow">
-      <h1>{t('import.title')}</h1>
+      <PageHeader title={t('import.title')} />
       {canEdit(user) && (
         <form className="card form" onSubmit={submit}>
           <div className="field">
@@ -91,9 +96,11 @@ export function ImportPage() {
         <h2>{t('export.title')}</h2>
         <div className="actions">
           <a className="button" href={api.exportGedUrl} download>
+            <Icon name="download" />
             {t('export.ged')}
           </a>
           <a className="button" href={api.exportZipUrl} download>
+            <Icon name="download" />
             {t('export.zip')}
           </a>
         </div>

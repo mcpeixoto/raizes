@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import { useAuth } from '../auth';
+import { BrandMark } from '../components/Icon';
 import { useI18n } from '../i18n';
 
 export function LoginPage() {
@@ -32,7 +33,10 @@ export function LoginPage() {
   return (
     <main className="login">
       <form className="card login-card" onSubmit={submit}>
-        <h1 className="brand-lg">{t('app.name')}</h1>
+        <h1 className="brand-lg">
+          <BrandMark />
+          {t('app.name')}
+        </h1>
         <p className="muted">{t('login.tagline')}</p>
         <div className="field">
           <label htmlFor="email">{t('login.email')}</label>

@@ -3,6 +3,7 @@ import { api } from '../api/client';
 import type { TaskStatus, TaskWithPerson } from '../api/types';
 import { canEdit, useAuth } from '../auth';
 import { PersonChip } from '../components/PersonChip';
+import { EmptyState, PageHeader, Skeleton, useToast } from '../components/ui';
 import { useAsync, useDebounced } from '../hooks';
 import { useI18n } from '../i18n';
 
@@ -24,21 +25,23 @@ export function TasksPage() {
   const res = useAsync(() => api.fetchTasks({ status: status || undefined, q: dq || undefined }), [status, dq]);
   const [error, setError] = useState<string | null>(null);
 
-  async function act(fn: () => Promise<unknown>) {
+  const notify = useToast();
+  async function act(fn: () => Promise<unknown>, done?: string) {
     setError(null);
     try {
       await fn();
       res.reload();
+      if (done) notify(done);
     } catch (e) {
       setError((e as Error).message);
+      notify(t('common.error', { msg: (e as Error).message }), 'error');
     }
   }
 
   const items: TaskWithPerson[] = res.data ?? [];
   return (
     <div className="narrow tasks-page">
-      <h1>{t('tasks.title')}</h1>
-      <p className="muted">{t('tasks.help')}</p>
+      <PageHeader title={t('tasks.title')} lede={t('tasks.help')} />
       <div className="row task-filters">
         <div className="segmented" role="group" aria-label={t('tasks.filter')}>
           {FILTERS.map((f) => (
@@ -54,8 +57,8 @@ export function TasksPage() {
       </div>
       {error && <p className="error">{t('common.error', { msg: error })}</p>}
       {res.error && <p className="error">{t('common.error', { msg: res.error.message })}</p>}
-      {res.loading && !res.data && <p className="muted">{t('common.loading')}</p>}
-      {res.data && items.length === 0 && <p className="muted">{t('tasks.empty')}</p>}
+      {res.loading && !res.data && <Skeleton lines={4} />}
+      {res.data && items.length === 0 && <EmptyState icon="tasks">{t('tasks.empty')}</EmptyState>}
       {items.length > 0 && <p className="hint">{t('tasks.count', { n: items.length })}</p>}
       <ul className="task-board">
         {items.map((task) => {
@@ -84,7 +87,7 @@ export function TasksPage() {
                   aria-label={t('tasks.delete', { title: task.title })}
                   onClick={() => {
                     if (!window.confirm(t('tasks.delete.confirm', { title: task.title }))) return;
-                    void act(() => api.deleteTask(task.id));
+                    void act(() => api.deleteTask(task.id), t('common.deleted'));
                   }}
                 >
                   ×
