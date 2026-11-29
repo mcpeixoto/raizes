@@ -67,9 +67,25 @@ describe('parseGedcom', () => {
 
   it('handles CRLF, @@ escapes and warns about ANSEL and bad lines', () => {
     const doc = parseGedcom('0 HEAD\r\n1 CHAR ANSEL\r\n0 @I1@ INDI\r\n1 NOTE mail@@example.test\r\ngarbage\r\n0 TRLR\r\n');
-    expect(doc.byXref.get('@I1@')!.children[0]!.value).toBe('mail@example.test');
+    expect(doc.byXref.get('@I1@')!.children[0]!.value).toBe('mail@example.test\ngarbage');
     expect(doc.warnings.some((w) => w.includes('ANSEL'))).toBe(true);
     expect(doc.warnings.some((w) => w.includes('Linha 5'))).toBe(true);
+  });
+});
+
+describe('unleveled continuation lines', () => {
+  it('keeps raw note lines as part of the previous value instead of dropping them', () => {
+    const doc = parseGedcom('0 HEAD\n0 @I1@ INDI\n1 NAME Ana /Teste/\n1 EVEN\n2 TYPE LifeSketch\n2 NOTE Primeira linha \nSegunda linha\nTerceira linha\n1 SEX F\n0 TRLR\n');
+    const even = doc.byXref.get('@I1@')!.children.find((c) => c.tag === 'EVEN')!;
+    expect(even.children.find((c) => c.tag === 'NOTE')!.value).toBe('Primeira linha \nSegunda linha\nTerceira linha');
+    expect(doc.byXref.get('@I1@')!.children.find((c) => c.tag === 'SEX')!.value).toBe('F');
+    expect(doc.warnings.filter((w) => w.includes('juntada'))).toHaveLength(2);
+  });
+
+  it('imports a MyHeritage HTML note split across raw lines as plain text in the bio', async () => {
+    const repo = newRepo();
+    await importGedcom(repo, '0 HEAD\n0 @I1@ INDI\n1 NAME Ana /Teste/\n1 NOTE <p>Tamb&eacute;m conhecida como Ana&nbsp;Maria?</p>\n<p>https://example.test/ark:/1</p>\n1 SEX F\n0 TRLR\n', { mode: 'merge' });
+    expect(byName(repo, 'Ana').bio).toBe('Também conhecida como Ana Maria?\nhttps://example.test/ark:/1');
   });
 });
 

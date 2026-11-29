@@ -33,13 +33,19 @@ export function parseGedcom(text: string): GedcomDoc {
   const records: GedcomNode[] = [];
   const stack: GedcomNode[] = [];
   let bad = 0;
+  let last: GedcomNode | null = null;
 
   lines.forEach((raw, i) => {
     if (!raw.trim()) return;
     const m = raw.match(LINE_RE);
     if (!m) {
       bad++;
-      if (bad <= 5) warnings.push(`Linha ${i + 1} ignorada: formato inválido.`);
+      // MyHeritage and hand-edited files break long notes across raw lines with no level or
+      // CONT tag. Dropping them lost real text, so treat them as a continuation instead.
+      if (last) {
+        last.value += '\n' + raw.trimEnd();
+        if (bad <= 5) warnings.push(`Linha ${i + 1} sem nível: juntada ao texto da linha anterior.`);
+      } else if (bad <= 5) warnings.push(`Linha ${i + 1} ignorada: formato inválido.`);
       return;
     }
     const level = Number(m[1]);
@@ -53,6 +59,7 @@ export function parseGedcom(text: string): GedcomDoc {
       return;
     }
     const node: GedcomNode = { level, xref: m[2] ?? null, tag, value, children: [], line: i + 1 };
+    last = node;
     if (level === 0) {
       records.push(node);
       stack.length = 0;
@@ -166,8 +173,28 @@ const FAMILY_EVENT_TAGS = new Set(['ENGA', 'MARB', 'MARC', 'MARL', 'MARS', 'ANUL
 function notesOf(doc: GedcomDoc, n: GedcomNode): string[] {
   return kids(n, 'NOTE')
     .map((x) => (isPointer(x.value) ? (doc.byXref.get(x.value.trim())?.value ?? '') : x.value))
-    .map((s) => s.trim())
+    .map((s) => htmlToText(s).trim())
     .filter(Boolean);
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  aacute: 'á', eacute: 'é', iacute: 'í', oacute: 'ó', uacute: 'ú', Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú',
+  agrave: 'à', Agrave: 'À', atilde: 'ã', otilde: 'õ', Atilde: 'Ã', Otilde: 'Õ', acirc: 'â', ecirc: 'ê', ocirc: 'ô',
+  Acirc: 'Â', Ecirc: 'Ê', Ocirc: 'Ô', ccedil: 'ç', Ccedil: 'Ç', uuml: 'ü', ordm: 'º', ordf: 'ª',
+};
+
+// MyHeritage writes notes as HTML (<p>, &eacute;). Bios are markdown, so keep the text only.
+export function htmlToText(s: string): string {
+  if (!/<\/?[a-z][^>]*>|&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(s)) return s;
+  return s
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>\s*/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/gi, (e, n: string) => ENTITIES[n] ?? e)
+    .replace(/\n{3,}/g, '\n\n');
 }
 
 function mediaOf(doc: GedcomDoc, n: GedcomNode): MediaRef[] {
