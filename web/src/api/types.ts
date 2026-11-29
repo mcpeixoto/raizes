@@ -239,3 +239,26 @@ export interface PublicConfig {
   version: string;
   repo_url: string;
 }
+// v0.2 additions (settings, task list, undo).
+
+export interface AppSettings {
+  home_person_id: string | null;
+  tree_name: string | null;
+}
+
+export type TaskWithPerson = ResearchTask & { person: PersonSummary | null };
+
+export interface AuditQuery {
+  limit?: number;
+  offset?: number;
+  entity?: string;
+  entity_id?: string;
+}
+
+export interface UndoResult {
+  ok: true;
+  entity: string;
+  entity_id: string | null;
+}
+
+export type FamilyPatch = Partial<Pick<Family, 'kind' | 'marriage_date' | 'marriage_place' | 'divorce_date' | 'notes'>>;

@@ -1,13 +1,18 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
-import type { PersonDetail, ResearchTask, TaskStatus } from '../api/types';
+import type { PersonDetail, PersonSummary, ResearchTask, TaskStatus } from '../api/types';
 import { canEdit, useAuth } from '../auth';
 import { AddRelative } from '../components/AddRelative';
 import { Avatar } from '../components/Avatar';
+import { CitationsEditor } from '../components/CitationsEditor';
+import { DuplicatesPanel } from '../components/DuplicatesPanel';
+import { EditMarriage } from '../components/FamilyEdit';
+import { KinshipToMe, useHomePerson } from '../components/HomePerson';
 import { KinshipPicker } from '../components/KinshipPicker';
 import { Lightbox, MediaGrid } from '../components/Lightbox';
 import { Markdown } from '../components/Markdown';
+import { MediaManager } from '../components/MediaManager';
 import { PersonChip } from '../components/PersonChip';
 import { PersonForm } from '../components/PersonForm';
 import { personName, sortEvents } from '../format';
@@ -39,6 +44,7 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [home, setHome] = useHomePerson();
 
   const primary = detail.media.find((m) => m.id === person.primary_media_id) ?? null;
   const events = useMemo(() => sortEvents(detail.events), [detail.events]);
@@ -70,6 +76,12 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
     if (fileRef.current) fileRef.current.value = '';
   }
 
+  function unlink(other: PersonSummary) {
+    if (!window.confirm(t('family.remove.confirm', { a: name, b: other.display_name }))) return;
+    void run(() => api.removeRelationship(person.id, other.id));
+  }
+  const removeFn = editable ? unlink : undefined;
+
   return (
     <article className="person">
       <header className="person-head">
@@ -97,6 +109,7 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
         <div className="person-title">
           <h1>{name}</h1>
           {person.nickname && <p className="muted">“{person.nickname}”</p>}
+          <KinshipToMe home={home} personId={person.id} />
           <dl className="facts">
             {(person.birth_date || person.birth_place) && (
               <>
@@ -138,6 +151,11 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
                 <button type="button" onClick={() => setEditing(true)}>
                   {t('common.edit')}
                 </button>
+                {home !== person.id && (
+                  <button type="button" onClick={() => run(() => setHome(person.id))}>
+                    {t('me.set')}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="danger"
@@ -174,6 +192,8 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
 
       <div className="person-grid">
         <div className="person-main">
+          <DuplicatesPanel detail={detail} editable={editable} onMerged={reload} />
+
           {person.bio && (
             <section className="card">
               <h2>{t('person.bio')}</h2>
@@ -211,42 +231,34 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
             <section className="card">
               <h2>{t('person.gallery')}</h2>
               <MediaGrid items={detail.media} onOpen={setLightbox} />
+              {editable && <MediaManager personId={person.id} personName={name} media={detail.media} primaryId={person.primary_media_id} run={run} />}
             </section>
           )}
 
-          {detail.citations.length > 0 && (
-            <section className="card">
-              <h2>{t('person.sources')}</h2>
-              <ul className="sources">
-                {detail.citations.map((c) => (
-                  <li key={c.id}>
-                    <strong>{c.source.url ? <a href={c.source.url} target="_blank" rel="noreferrer">{c.source.title}</a> : c.source.title}</strong>
-                    {c.source.author && <span> — {c.source.author}</span>}
-                    {c.page && <span className="muted">, {c.page}</span>}
-                    {c.text && <blockquote>{c.text}</blockquote>}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          <CitationsEditor personId={person.id} citations={detail.citations} editable={editable} run={run} />
         </div>
 
         <aside className="person-side">
           <section className="card" aria-labelledby="family-h">
             <h2 id="family-h">{t('person.family')}</h2>
-            <FamilyList title={t('person.parents')} people={detail.parents} testid="parents" />
+            <FamilyList title={t('person.parents')} people={detail.parents} testid="parents" onRemove={removeFn} />
             {detail.families.map((f) => (
               <div key={f.family.id} className="family-block">
                 {f.partner && (
                   <>
                     <h3>{t('person.partners')}</h3>
-                    <PersonChip p={f.partner} note={f.family.marriage_date ? t('person.marriedOn', { date: f.family.marriage_date }) : undefined} />
+                    <div className="chip-row">
+                      <PersonChip p={f.partner} note={familyNote(t, f.family)} />
+                      {removeFn && <RemoveLink p={f.partner} onRemove={removeFn} />}
+                    </div>
                   </>
                 )}
+                {editable && <EditMarriage key={f.family.updated_at} family={f.family} partnerName={f.partner?.display_name ?? null} run={run} />}
                 <FamilyList
                   title={f.partner ? t('person.childrenWith', { name: f.partner.display_name }) : t('person.children')}
                   people={f.children}
                   testid="children"
+                  onRemove={removeFn}
                 />
               </div>
             ))}
@@ -269,16 +281,35 @@ export function PersonView({ detail, reload }: { detail: PersonDetail; reload: (
   );
 }
 
+function familyNote(t: ReturnType<typeof useI18n>['t'], f: PersonDetail['families'][number]['family']): string | undefined {
+  const parts = [
+    f.marriage_date ? t('person.marriedOn', { date: f.marriage_date }) : null,
+    f.divorce_date ? t('family.divorcedOn', { date: f.divorce_date }) : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
+function RemoveLink({ p, onRemove }: { p: PersonSummary; onRemove: (p: PersonSummary) => void }) {
+  const { t } = useI18n();
+  return (
+    <button type="button" className="icon" aria-label={t('family.remove', { name: p.display_name })} title={t('family.remove', { name: p.display_name })} onClick={() => onRemove(p)}>
+      ×
+    </button>
+  );
+}
+
 function FamilyList({
   title,
   people,
   note,
   testid,
+  onRemove,
 }: {
   title: string;
   people: PersonDetail['parents'];
   note?: (p: PersonDetail['parents'][number]) => string | undefined;
   testid?: string;
+  onRemove?: (p: PersonSummary) => void;
 }) {
   if (people.length === 0) return null;
   return (
@@ -286,8 +317,9 @@ function FamilyList({
       <h3>{title}</h3>
       <ul>
         {people.map((p) => (
-          <li key={p.id}>
+          <li key={p.id} className="chip-row">
             <PersonChip p={p} note={note?.(p)} />
+            {onRemove && <RemoveLink p={p} onRemove={onRemove} />}
           </li>
         ))}
       </ul>
