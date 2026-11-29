@@ -6,11 +6,13 @@ import { AuthContext, useAuth } from './auth';
 import { I18nProvider, useI18n } from './i18n';
 import { LandingPage } from './landing/LandingPage';
 import { GalleryPage } from './pages/GalleryPage';
+import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { ImportPage } from './pages/ImportPage';
 import { LoginPage } from './pages/LoginPage';
 import { PersonPage } from './pages/PersonPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TasksPage } from './pages/TasksPage';
 import { TreePage } from './pages/TreePage';
 
 function Shell({ children }: { children: ReactNode }) {
@@ -20,11 +22,14 @@ function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [location.pathname]);
+  const openTasks = useOpenTaskCount(location.pathname);
 
   const links: [string, Parameters<typeof t>[0]][] = [
     ['/', 'nav.home'],
     ['/tree', 'nav.tree'],
     ['/gallery', 'nav.gallery'],
+    ['/tarefas', 'nav.tasks'],
+    ['/historico', 'nav.history'],
     ['/import', 'nav.import'],
     ['/settings', 'nav.settings'],
   ];
@@ -41,6 +46,11 @@ function Shell({ children }: { children: ReactNode }) {
           {links.map(([to, key]) => (
             <NavLink key={to} to={to} end={to === '/'}>
               {t(key)}
+              {to === '/tarefas' && openTasks > 0 && (
+                <span className="badge nav-badge" aria-label={t('nav.tasks.open', { n: openTasks })}>
+                  {openTasks}
+                </span>
+              )}
             </NavLink>
           ))}
           <button type="button" className="link" onClick={() => setLang(lang === 'pt' ? 'en' : 'pt')} aria-label={t('nav.language')}>
@@ -64,6 +74,22 @@ function Shell({ children }: { children: ReactNode }) {
       <main className="page">{children}</main>
     </>
   );
+}
+
+/** Open research tasks, refreshed on every navigation so the nav badge follows edits. */
+function useOpenTaskCount(pathname: string): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api.fetchTasks({ status: 'open' }).then(
+      (items) => live && setN(items.length),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [pathname]);
+  return n;
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -105,6 +131,8 @@ export function AppRoutes() {
       <Route path="/gallery" element={<RequireAuth><GalleryPage /></RequireAuth>} />
       <Route path="/import" element={<RequireAuth><ImportPage /></RequireAuth>} />
       <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
+      <Route path="/tarefas" element={<RequireAuth><TasksPage /></RequireAuth>} />
+      <Route path="/historico" element={<RequireAuth><HistoryPage /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

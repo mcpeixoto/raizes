@@ -2,7 +2,9 @@
 // a 401 anywhere except the login call sends the browser to /login.
 import type {
   ApiToken,
+  AppSettings,
   AuditEntry,
+  AuditQuery,
   Citation,
   CitationInput,
   CreatedToken,
@@ -26,7 +28,9 @@ import type {
   SourceInput,
   Stats,
   TaskInput,
+  TaskWithPerson,
   TreeData,
+  UndoResult,
   User,
 } from './types';
 
@@ -209,9 +213,30 @@ export const api = {
 
   /** Public, no login: never triggers the 401 redirect. */
   getPublicConfig: () => request<PublicConfig>('GET', '/api/public/config', { allow401: true }),
+  // v0.2: editing, tasks and history. These unwrap `{items}` lists.
+  fetchDuplicates: (id: string) =>
+    request<PersonSummary[] | { items: PersonSummary[] }>('GET', `/api/people/${enc(id)}/duplicates`).then(unwrapItems),
+  /** Removes whatever parent, child or partner link joins the two people. */
+  removeRelationship: (personId: string, relativeId: string) =>
+    request<{ removed: number }>('DELETE', '/api/relationships', { query: { person_id: personId, relative_id: relativeId } }),
+  fetchSources: () => request<Source[] | { items: Source[] }>('GET', '/api/sources').then(unwrapItems),
+  setPrimaryMedia: (personId: string, mediaId: string | null) =>
+    request<Person>('PATCH', `/api/people/${enc(personId)}`, { body: { primary_media_id: mediaId } }),
+  getSettings: () => request<AppSettings>('GET', '/api/settings'),
+  updateSettings: (patch: Partial<AppSettings>) => request<AppSettings>('PATCH', '/api/settings', { body: patch }),
+  fetchTasks: (query: { status?: string; person_id?: string; q?: string } = {}) =>
+    request<TaskWithPerson[] | { items: TaskWithPerson[] }>('GET', '/api/tasks', { query }).then(unwrapItems),
+  deleteTask: (id: string) => request<void>('DELETE', `/api/tasks/${enc(id)}`),
+  fetchAudit: (query: AuditQuery = {}) =>
+    request<AuditEntry[] | { items: AuditEntry[] }>('GET', '/api/audit', { query: { ...query } }).then(unwrapItems),
+  undoAudit: (id: number) => request<UndoResult>('POST', `/api/audit/${id}/undo`),
 
   health: () => request<{ status: string; version: string }>('GET', '/healthz'),
 };
+
+function unwrapItems<T>(r: T[] | { items: T[] }): T[] {
+  return Array.isArray(r) ? r : (r?.items ?? []);
+}
 
 function unwrapUser(r: User | { user: User }): User {
   return 'user' in r ? r.user : r;
