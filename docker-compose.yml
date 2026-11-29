@@ -1,0 +1,24 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        RAIZES_VERSION: ${RAIZES_VERSION:-dev}
+    image: raizes:${RAIZES_VERSION:-latest}
+    container_name: ${CONTAINER_PREFIX:-Raizes}_web
+    restart: unless-stopped
+    env_file: .env.prod
+    environment:
+      RAIZES_VERSION: ${RAIZES_VERSION:-dev}
+    volumes:
+      - raizes_data:/data
+    networks: [webnet]
+    # No ports: Nginx Proxy Manager reaches Raizes_web:8080 over webnet.
+
+volumes:
+  raizes_data:
+    name: raizes_data
+
+networks:
+  webnet:
+    external: true
