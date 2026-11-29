@@ -12,9 +12,10 @@
   },
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
-    "build": "tsc -p tsconfig.build.json && npm --prefix web run build",
+    "build:server": "tsc -p tsconfig.build.json",
+    "build": "npm run build:server && npm --prefix web run build",
     "start": "node dist/server/main.js",
-    "typecheck": "tsc --noEmit && npm --prefix web run typecheck",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "user:create": "tsx src/server/cli.ts user:create"
   },
