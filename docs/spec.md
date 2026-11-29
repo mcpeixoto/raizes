@@ -6,8 +6,9 @@ photos and documents, calculates kinship between any two people, and exposes the
 to AI assistants through an MCP server.
 
 **The code is public. The data never is.** No tree data, photo, `.ged` file or database is
-ever committed. Every page and API route requires a login, except `/healthz`, `/login` and `/api/public/config`
-(instance flags only, never tree data).
+ever committed. Every page and API route requires a login, except `/healthz`, `/login`, `/api/public/config`
+(instance flags only, never tree data) and the invite pages `/convite/:token` and
+`/api/public/invites/:token` (only the invite's own name, email, role, inviter and tree name).
 
 ## Layout
 
@@ -51,6 +52,7 @@ plus an integer `*_sort` (YYYYMMDD, unknown parts = 00, null if unparseable) for
 | `app_user` | id, email (unique), name, password_hash (scrypt), role (`owner`/`editor`/`viewer`), created_at |
 | `session` | id (random 32 bytes hex), user_id, expires_at |
 | `api_token` | id, user_id, name, token_hash (sha256), created_at, last_used_at |
+| `invite` | id, token_hash (sha256 of the link token, unique), email?, name?, role (`editor`/`viewer`, never `owner`), created_by, created_at, expires_at, used_at, used_by |
 | `app_setting` | key (PK), value — `home_person_id`, `tree_name` |
 | `audit_log` | id, at, actor (`user:<id>` / `token:<id>` / `import:<file>`), action (`create`/`update`/`delete`/`merge`/`import`), entity, entity_id, before (JSON), after (JSON) |
 
@@ -135,11 +137,23 @@ GET    /api/export.ged   GET /api/export.zip
 GET    /api/audit?limit=&offset=&entity=&entity_id=
 POST   /api/audit/:id/undo                     -> {ok, entity, entity_id}; 409 if the entity changed since, 400 for merge/import
 GET    /api/tokens  POST /api/tokens {name} -> {token (shown once)}  DELETE /api/tokens/:id
+GET    /api/invites                            -> {items: Invite[]}  (owner, from a session; no token hashes)
+POST   /api/invites {name?, email?, role: viewer|editor, days? (1-90, default 14)}  -> {invite, url}  (url shown once)
+DELETE /api/invites/:id                        (owner) revokes
+GET    /api/public/invites/:token              -> {name, email, role, invited_by, tree_name}; 404 if unknown, used or expired (no auth)
+POST   /api/public/invites/:token/accept {email, name?, password (>= 10)}  -> {user}; sets `raizes_session` (no auth)
 GET    /healthz                                -> {"status":"ok","version":"…"}  (no auth)
 GET    /api/public/config                      -> {landing_enabled, version, repo_url}  (no auth, no tree data)
 ```
 
-Roles: `viewer` reads, `editor` writes, `owner` also manages users and tokens.
+Roles: `viewer` reads, `editor` writes, `owner` also manages users, tokens and invites.
+
+Invites: the owner creates a one-time link `${PUBLIC_URL or request origin}/convite/<token>` and
+sends it however they like; nothing is emailed. The token is 32 random bytes (base64url); only its
+sha256 is stored, and neither appears in `audit_log` or request logs. Accepting creates the user with
+the invite's role and marks the invite used in one transaction, so a link works once. Failed
+lookups (unknown, used, expired or malformed tokens) count against the client IP like failed logins
+(10 per 15 minutes, a separate budget from login). The account's audit rows use `actor = invite:<id>`.
 
 ## MCP server
 
@@ -163,5 +177,5 @@ Portuguese (pt-PT) first, English second (simple i18n dictionary). Pages: login;
 (stats, recent changes, search); tree view (family-chart, click to re-centre, ancestors/descendants
 toggle); person page (photo, facts, timeline of events, bio rendered from markdown, family links,
 gallery, sources, research tasks, edit form, kinship-to-me); gallery; import/export; settings
-(API tokens with copy-once, users). Responsive down to 375 px. Living people's details are shown
+(API tokens with copy-once, users, family invites); the public invite page `/convite/:token`. Responsive down to 375 px. Living people's details are shown
 to logged-in users only — there is no public view.

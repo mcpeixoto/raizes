@@ -11,7 +11,8 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { ZodError, z } from 'zod';
 import {
-  type Db, type Media, type Role, type User, ConflictError, NotFoundError, Repo, SESSION_DAYS, exportGedcom, relationship,
+  type Db, type Media, type Role, type User, ConflictError, INVITE_MIN_PASSWORD, INVITE_TOKEN_RE, NotFoundError, Repo, SESSION_DAYS,
+  exportGedcom, relationship,
 } from '../core/index.js';
 import { mountMcp } from '../mcp/http.js';
 import { INLINE_MIME, MAX_MEDIA_BYTES, MEDIA_FILE_RE, MediaError, ingestMedia } from './media.js';
@@ -107,7 +108,10 @@ function truthy(v: string | undefined, dflt: boolean): boolean {
 
 /** Path for logs: no query string and no token in /mcp/<token>. */
 export function redactPath(path: string): string {
-  return path.replace(/^\/mcp\/[^/]+/, '/mcp/[redacted]');
+  return path
+    .replace(/^\/mcp\/[^/]+/, '/mcp/[redacted]')
+    .replace(/^\/api\/public\/invites\/[^/]+/, '/api/public/invites/[redacted]')
+    .replace(/^\/convite\/[^/]+/, '/convite/[redacted]');
 }
 
 /** Failed logins per client IP, in memory. */
@@ -153,6 +157,8 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
   const mediaDir = join(opts.dataDir, 'media');
   const base = new Repo(db, 'system');
   const limiter = new LoginLimiter();
+  // Separate budget so guessing invite links cannot lock the family out of logging in, and vice versa.
+  const inviteLimiter = new LoginLimiter();
   const download: DownloadOptions = { allowPrivate: !!opts.allowPrivateUrls };
   const trustProxy = opts.trustProxy ?? false;
   const app = new Hono<AppEnv>();
@@ -211,6 +217,28 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
 
   // ------------------------------------------------------------ auth
 
+  const startSession = (c: Context, userId: string): void => {
+    const s = base.createSession(userId);
+    setCookie(c, SESSION_COOKIE, s.id, {
+      httpOnly: true, sameSite: 'Lax', secure: !!opts.cookieSecure, path: '/', maxAge: SESSION_DAYS * 86400,
+    });
+  };
+
+  /** Refuses a write whose Origin is another site (SameSite=Lax already blocks most of them). */
+  const sameOrigin = (c: Context): void => {
+    const origin = c.req.header('origin');
+    if (!origin || origin === 'null') return;
+    let host: string;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      fail(403, 'bad origin');
+    }
+    const allowed = new Set([c.req.header('host'), new URL(c.req.url).host]);
+    if (opts.publicUrl) allowed.add(new URL(opts.publicUrl).host);
+    if (!allowed.has(host)) fail(403, 'cross-origin request refused');
+  };
+
   app.post('/api/auth/login', async (c) => {
     const ip = clientIp(c, trustProxy);
     const wait = limiter.blocked(ip);
@@ -225,10 +253,7 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
       return c.json({ error: 'invalid email or password' }, 401);
     }
     limiter.reset(ip);
-    const s = base.createSession(user.id);
-    setCookie(c, SESSION_COOKIE, s.id, {
-      httpOnly: true, sameSite: 'Lax', secure: !!opts.cookieSecure, path: '/', maxAge: SESSION_DAYS * 86400,
-    });
+    startSession(c, user.id);
     return c.json({ user });
   });
 
@@ -253,20 +278,7 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
       if (s) {
         auth = { user: s.user, tokenId: null, sessionId: s.session.id };
         // SameSite=Lax already blocks most cross-site writes; also refuse a foreign Origin.
-        if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
-          const origin = c.req.header('origin');
-          if (origin && origin !== 'null') {
-            let host: string;
-            try {
-              host = new URL(origin).host;
-            } catch {
-              fail(403, 'bad origin');
-            }
-            const allowed = new Set([c.req.header('host'), new URL(c.req.url).host]);
-            if (opts.publicUrl) allowed.add(new URL(opts.publicUrl).host);
-            if (!allowed.has(host)) fail(403, 'cross-origin request refused');
-          }
-        }
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) sameOrigin(c);
       }
     }
     if (!auth) fail(401, 'authentication required');
@@ -276,7 +288,10 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
   };
 
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/auth/login' || c.req.path === '/api/auth/logout' || c.req.path === '/api/public/config') return next();
+    const p = c.req.path;
+    if (p === '/api/auth/login' || p === '/api/auth/logout' || p === '/api/public/config' || p.startsWith('/api/public/invites/')) {
+      return next();
+    }
     return authenticate(c, next);
   });
   app.use('/media/*', authenticate);
@@ -289,6 +304,9 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
     if (p.startsWith('/api/tokens') || p.startsWith('/api/users')) {
       if (auth.user.role !== 'owner') fail(403, 'only owners manage users and tokens');
       if (auth.tokenId) fail(403, 'users and tokens are managed from a logged-in session, not with an API token');
+    } else if (p.startsWith('/api/invites')) {
+      if (auth.user.role !== 'owner') fail(403, 'only owners invite people');
+      if (auth.tokenId) fail(403, 'invites are managed from a logged-in session, not with an API token');
     } else if (!['GET', 'HEAD'].includes(c.req.method) && RANK[auth.user.role] < RANK.editor) {
       fail(403, 'viewers cannot change the tree');
     }
@@ -634,6 +652,69 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
     if (c.req.param('id') === c.var.auth.user.id) fail(400, 'you cannot delete yourself');
     c.var.repo.deleteUser(c.req.param('id'));
     return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------ invites
+
+  app.get('/api/invites', (c) => c.json({ items: c.var.repo.listInvites() }));
+  app.post('/api/invites', async (c) => {
+    const b = await jsonBody(
+      c,
+      z.object({
+        email: z.string().trim().max(320).nullable().optional(),
+        name: z.string().trim().max(200).nullable().optional(),
+        role: z.enum(['viewer', 'editor']),
+        days: z.number().int().min(1).max(90).optional(),
+      }).strict(),
+    );
+    const { invite, token } = c.var.repo.createInvite({ ...b, createdBy: c.var.auth.user.id });
+    c.header('Cache-Control', 'no-store');
+    return c.json({ invite, url: `${opts.publicUrl ?? new URL(c.req.url).origin}/convite/${token}` }, 201);
+  });
+  app.delete('/api/invites/:id', (c) => {
+    c.var.repo.revokeInvite(c.req.param('id'));
+    return c.json({ ok: true });
+  });
+
+  // Public: the invite token is the credential. Bad tokens count against the IP like failed logins.
+  const inviteGate = (c: Context): string | Response => {
+    const ip = clientIp(c, trustProxy);
+    const wait = inviteLimiter.blocked(ip);
+    if (wait !== null) {
+      c.header('Retry-After', String(wait));
+      return c.json({ error: 'too many failed attempts, try again later' }, 429);
+    }
+    const token = c.req.param('token') ?? '';
+    if (!INVITE_TOKEN_RE.test(token) || !base.peekInvite(token)) {
+      inviteLimiter.fail(ip);
+      c.header('Cache-Control', 'no-store');
+      return c.json({ error: 'invite not found, already used or expired' }, 404);
+    }
+    return token;
+  };
+
+  app.get('/api/public/invites/:token', (c) => {
+    const token = inviteGate(c);
+    if (typeof token !== 'string') return token;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ...base.peekInvite(token)!, tree_name: base.getSettings().tree_name });
+  });
+
+  app.post('/api/public/invites/:token/accept', async (c) => {
+    sameOrigin(c);
+    const token = inviteGate(c);
+    if (typeof token !== 'string') return token;
+    const b = await jsonBody(
+      c,
+      z.object({
+        email: z.string().trim().max(320),
+        name: z.string().trim().max(200).nullable().optional(),
+        password: z.string().min(INVITE_MIN_PASSWORD).max(1000),
+      }),
+    );
+    const user = base.acceptInvite(token, b);
+    startSession(c, user.id);
+    return c.json({ user }, 201);
   });
 
   // ------------------------------------------------------------ MCP

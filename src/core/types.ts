@@ -194,6 +194,27 @@ export interface User {
   created_at: string;
 }
 
+/** A one-time invitation link. The token itself is never stored, only its sha256. */
+export interface Invite {
+  id: string;
+  email: string | null;
+  name: string | null;
+  role: Exclude<Role, 'owner'>;
+  created_by: string | null;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+  used_by: string | null;
+}
+
+/** What the public invite page may show before the invitee has an account. */
+export interface InvitePreview {
+  name: string | null;
+  email: string | null;
+  role: Exclude<Role, 'owner'>;
+  invited_by: string | null;
+}
+
 export interface Settings {
   home_person_id: string | null;
   tree_name: string | null;

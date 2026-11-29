@@ -295,3 +295,45 @@ export interface StatsDetails {
   tasks_open: number;
   conflicts_open: number;
 }
+
+// Family invitations (owner creates, the invitee accepts on /convite/:token).
+export type InviteRole = 'viewer' | 'editor';
+
+export interface Invite {
+  id: string;
+  email: string | null;
+  name: string | null;
+  role: InviteRole;
+  created_by: string | null;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+  used_by: string | null;
+}
+
+export interface InviteInput {
+  name?: string | null;
+  email?: string | null;
+  role: InviteRole;
+  days?: number;
+}
+
+export interface CreatedInvite {
+  invite: Invite;
+  /** The one-time link; shown once. */
+  url: string;
+}
+
+export interface InvitePreview {
+  name: string | null;
+  email: string | null;
+  role: InviteRole;
+  invited_by: string | null;
+  tree_name: string | null;
+}
+
+export interface InviteAccept {
+  email: string;
+  name?: string | null;
+  password: string;
+}

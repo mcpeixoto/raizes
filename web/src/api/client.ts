@@ -7,12 +7,17 @@ import type {
   AuditQuery,
   Citation,
   CitationInput,
+  CreatedInvite,
   CreatedToken,
   EventInput,
   EventRec,
   Family,
   FamilyInput,
   ImportReport,
+  Invite,
+  InviteAccept,
+  InviteInput,
+  InvitePreview,
   Kinship,
   Media,
   MediaPatch,
@@ -213,6 +218,14 @@ export const api = {
   revokeToken: (id: string) => request<void>('DELETE', `/api/tokens/${enc(id)}`),
   /** Not in the spec's endpoint list yet; the settings page hides the section when it fails. */
   listUsers: () => request<User[] | { items: User[] }>('GET', '/api/users').then((r) => (Array.isArray(r) ? r : r.items)),
+
+  // invites: owner manages them; the invitee uses the public calls without a session
+  listInvites: () => request<{ items: Invite[] }>('GET', '/api/invites').then(unwrapItems),
+  createInvite: (input: InviteInput) => request<CreatedInvite>('POST', '/api/invites', { body: input }),
+  revokeInvite: (id: string) => request<void>('DELETE', `/api/invites/${enc(id)}`),
+  peekInvite: (token: string) => request<InvitePreview>('GET', `/api/public/invites/${enc(token)}`, { allow401: true }),
+  acceptInvite: (token: string, input: InviteAccept) =>
+    request<{ user: User }>('POST', `/api/public/invites/${enc(token)}/accept`, { body: input, allow401: true }).then((r) => r.user),
 
   /** Public, no login: never triggers the 401 redirect. */
   getPublicConfig: () => request<PublicConfig>('GET', '/api/public/config', { allow401: true }),

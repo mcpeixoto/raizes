@@ -10,7 +10,7 @@ import { searchPersonIds } from './search.js';
 import type {
   AuditEntry, ChildRelation, Citation, EventRec, ExternalIds, Family, FamilyKind, Media, PeopleQuery, Person, PersonDetail,
   PersonInput, PersonSummary, ResearchTask, Role, Settings, Source, Stats, StatsDetails, SurnameCount, TaskStatus,
-  TaskWithPerson, TreeData, UndoResult, User,
+  TaskWithPerson, TreeData, UndoResult, User, Invite, InvitePreview,
 } from './types.js';
 
 export class NotFoundError extends Error {
@@ -83,6 +83,18 @@ export interface Session {
 }
 
 export const SESSION_DAYS = 30;
+export const INVITE_DAYS = 14;
+export const INVITE_MIN_PASSWORD = 10;
+/** 32 random bytes, base64url without padding. */
+export const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const EMAIL_RE = /^[^@\s]+@[^@\s]+$/;
+
+/** Unknown, used and expired invites look the same to the caller, and the message never carries the token. */
+function invalidInvite(): NotFoundError {
+  const e = new NotFoundError('invite', '');
+  e.message = 'invite not found, already used or expired';
+  return e;
+}
 
 const PERSON_FIELDS = [
   'given_names', 'surname', 'birth_surname', 'nickname', 'sex', 'birth_date', 'birth_place', 'death_date',
@@ -1416,6 +1428,94 @@ export class Repo {
       if (!before) throw new NotFoundError('api_token', id);
       this.db.prepare('DELETE FROM api_token WHERE id = ?').run(id);
       this.writeAudit('delete', 'api_token', id, before, null);
+    });
+  }
+
+  // ---------------------------------------------------------------- invites
+
+  private static readonly INVITE_COLS = 'id, email, name, role, created_by, created_at, expires_at, used_at, used_by';
+
+  getInvite(id: string): Invite | null {
+    return (this.db.prepare(`SELECT ${Repo.INVITE_COLS} FROM invite WHERE id = ?`).get(id) as Invite | undefined) ?? null;
+  }
+
+  /**
+   * Creates a one-time invitation. The plaintext token is returned once (for the link);
+   * only its sha256 is stored, and neither ever reaches the audit log.
+   */
+  createInvite(input: { email?: string | null; name?: string | null; role: Role; createdBy: string; days?: number }): {
+    invite: Invite;
+    token: string;
+  } {
+    if (input.role !== 'viewer' && input.role !== 'editor') throw new Error('invites are for viewers and editors only');
+    const days = input.days ?? INVITE_DAYS;
+    if (!Number.isInteger(days) || days < 1 || days > 90) throw new Error('days must be between 1 and 90');
+    const email = blank(input.email) ? null : input.email!.trim().toLowerCase();
+    if (email && !EMAIL_RE.test(email)) throw new Error('invalid email');
+    const name = blank(input.name) ? null : input.name!.trim();
+    if (!this.getUser(input.createdBy)) throw new NotFoundError('app_user', input.createdBy);
+    return this.tx(() => {
+      const id = newId();
+      const token = randomBytes(32).toString('base64url');
+      const created = new Date();
+      this.db
+        .prepare('INSERT INTO invite (id, token_hash, email, name, role, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(id, sha256Hex(token), email, name, input.role, input.createdBy, created.toISOString(),
+          new Date(created.getTime() + days * 86400_000).toISOString());
+      const invite = this.getInvite(id)!;
+      this.writeAudit('create', 'invite', id, null, invite);
+      return { invite, token };
+    });
+  }
+
+  /** Every invitation, newest first, pending and used alike. */
+  listInvites(): Invite[] {
+    return this.db.prepare(`SELECT ${Repo.INVITE_COLS} FROM invite ORDER BY created_at DESC, rowid DESC`).all() as Invite[];
+  }
+
+  revokeInvite(id: string): void {
+    this.tx(() => {
+      const before = this.getInvite(id);
+      if (!before) throw new NotFoundError('invite', id);
+      this.db.prepare('DELETE FROM invite WHERE id = ?').run(id);
+      this.writeAudit('delete', 'invite', id, before, null);
+    });
+  }
+
+  /** The pending, unexpired invite behind a token, or null. Lookup is by hash, so the token is never compared directly. */
+  private liveInvite(token: string): Invite | null {
+    if (!INVITE_TOKEN_RE.test(token)) return null;
+    const r = this.db.prepare(`SELECT ${Repo.INVITE_COLS} FROM invite WHERE token_hash = ?`).get(sha256Hex(token)) as Invite | undefined;
+    if (!r || r.used_at || r.expires_at <= now()) return null;
+    return r;
+  }
+
+  /** What the invite page may show; null for unknown, used or expired tokens. */
+  peekInvite(token: string): InvitePreview | null {
+    const inv = this.liveInvite(token);
+    if (!inv) return null;
+    const by = inv.created_by ? this.getUser(inv.created_by) : null;
+    return { name: inv.name, email: inv.email, role: inv.role, invited_by: by ? by.name || by.email : null };
+  }
+
+  /**
+   * Creates the invitee's account with the invite's role and marks the invite used, in one
+   * transaction: a second use, even a concurrent one, fails.
+   */
+  acceptInvite(token: string, input: { email: string; name?: string | null; password: string }): User {
+    if (input.password.length < INVITE_MIN_PASSWORD) throw new Error(`password must have at least ${INVITE_MIN_PASSWORD} characters`);
+    return this.tx(() => {
+      const inv = this.liveInvite(token);
+      if (!inv) throw invalidInvite();
+      if (this.getUserByEmail(input.email)) throw new ConflictError('an account with this email already exists');
+      const actor = this.as(`invite:${inv.id}`);
+      const user = actor.createUser({ email: input.email, password: input.password, name: blank(input.name) ? inv.name : input.name!.trim(), role: inv.role });
+      const used = this.db
+        .prepare('UPDATE invite SET used_at = ?, used_by = ? WHERE id = ? AND used_at IS NULL')
+        .run(now(), user.id, inv.id);
+      if (used.changes !== 1) throw invalidInvite();
+      actor.writeAudit('update', 'invite', inv.id, inv, this.getInvite(inv.id));
+      return user;
     });
   }
 

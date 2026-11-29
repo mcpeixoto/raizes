@@ -113,6 +113,7 @@ export function actorText(
     return t('history.actor.token', { name: names.tokens[id] ?? id.slice(0, 8) });
   }
   if (actor.startsWith('import')) return t('history.actor.import');
+  if (actor.startsWith('invite:')) return t('history.actor.invite');
   return t('history.actor.system');
 }
 
