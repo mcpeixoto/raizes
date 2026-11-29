@@ -3,19 +3,28 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import type { Db } from './db.js';
 import { parseGedcomDate } from './dates.js';
 import {
-  type FamilyRow, type PersonRow, effectiveLiving, nameNorm, parseJson, summariesByIds, toFamily, toMedia,
+  type FamilyRow, type PersonRow, effectiveLiving, nameNorm, normalizeText, parseJson, summariesByIds, toFamily, toMedia,
   toPerson, toSummary, yearOfSort,
 } from './rows.js';
 import { searchPersonIds } from './search.js';
 import type {
-  AuditEntry, ChildRelation, Citation, EventRec, ExternalIds, Family, FamilyKind, Media, Person, PersonDetail,
-  PersonInput, PersonSummary, ResearchTask, Role, Source, Stats, TaskStatus, TreeData, User,
+  AuditEntry, ChildRelation, Citation, EventRec, ExternalIds, Family, FamilyKind, Media, PeopleQuery, Person, PersonDetail,
+  PersonInput, PersonSummary, ResearchTask, Role, Settings, Source, Stats, StatsDetails, SurnameCount, TaskStatus,
+  TaskWithPerson, TreeData, UndoResult, User,
 } from './types.js';
 
 export class NotFoundError extends Error {
   constructor(entity: string, id: string) {
     super(`${entity} not found: ${id}`);
     this.name = 'NotFoundError';
+  }
+}
+
+/** The request conflicts with the current state (e.g. undoing a change that a newer one built on). */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConflictError';
   }
 }
 
@@ -85,6 +94,41 @@ const FAMILY_FIELDS = [
 ] as const;
 
 const EVENT_FIELDS = ['person_id', 'family_id', 'type', 'custom_type', 'date', 'place', 'description', 'notes'] as const;
+
+const SETTING_KEYS = ['home_person_id', 'tree_name'] as const;
+
+const UNDOABLE = new Set(['person', 'family', 'event', 'citation', 'research_task', 'source', 'media', 'setting']);
+
+// SQL function rz_norm(text) = normalizeText(text), for accent-insensitive filters. Once per connection.
+const withNorm = new WeakSet<Db>();
+function ensureNorm(db: Db): void {
+  if (withNorm.has(db)) return;
+  db.function('rz_norm', { deterministic: true }, (v: unknown) => normalizeText(typeof v === 'string' ? v : null));
+  withNorm.add(db);
+}
+
+function likeEscape(s: string): string {
+  return s.replace(/[%_\\]/g, (c) => `\\${c}`);
+}
+
+/** Groups values accent- and case-insensitively; each group shows its most common spelling. */
+function groupSpellings(values: Iterable<string>): { label: string; count: number }[] {
+  const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
+  for (const raw of values) {
+    const v = raw.trim().replace(/\s+/g, ' ');
+    const key = normalizeText(v);
+    if (!key) continue;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { count: 0, spellings: new Map() }));
+    g.count++;
+    g.spellings.set(v, (g.spellings.get(v) ?? 0) + 1);
+  }
+  const out = [...groups.values()].map((g) => {
+    const label = [...g.spellings.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt'))[0]![0];
+    return { label, count: g.count };
+  });
+  return out.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'pt'));
+}
 
 function now(): string {
   return new Date().toISOString();
@@ -159,6 +203,27 @@ export class Repo {
         : this.db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit)
     ) as (Omit<AuditEntry, 'before' | 'after'> & { before: string | null; after: string | null })[];
     return rows.map((r) => ({ ...r, before: parseJson(r.before, null), after: parseJson(r.after, null) }));
+  }
+
+  /** Audit entries newest first, filtered by entity and/or entity id. */
+  auditQuery(opts: { limit?: number; offset?: number; entity?: string; entity_id?: string } = {}): AuditEntry[] {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (opts.entity) (where.push('entity = ?'), args.push(opts.entity));
+    if (opts.entity_id) (where.push('entity_id = ?'), args.push(opts.entity_id));
+    const rows = this.db
+      .prepare(`SELECT * FROM audit_log${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...args, Math.max(0, opts.limit ?? 50), Math.max(0, opts.offset ?? 0)) as (Omit<AuditEntry, 'before' | 'after'> & {
+      before: string | null; after: string | null;
+    })[];
+    return rows.map((r) => ({ ...r, before: parseJson(r.before, null), after: parseJson(r.after, null) }));
+  }
+
+  getAudit(id: number): AuditEntry | null {
+    const r = this.db.prepare('SELECT * FROM audit_log WHERE id = ?').get(id) as
+      | (Omit<AuditEntry, 'before' | 'after'> & { before: string | null; after: string | null })
+      | undefined;
+    return r ? { ...r, before: parseJson(r.before, null), after: parseJson(r.after, null) } : null;
   }
 
   // ---------------------------------------------------------------- people
@@ -254,22 +319,67 @@ export class Repo {
     this.deletePerson(id);
   }
 
-  listPeople(opts: { q?: string; limit?: number; offset?: number } = {}): { items: PersonSummary[]; total: number } {
+  /**
+   * People list with optional full-text query and filters. With `q` and no `sort`, results keep
+   * the search ranking; otherwise they follow `sort` (default: by name).
+   */
+  listPeople(opts: PeopleQuery = {}): { items: PersonSummary[]; total: number } {
     const limit = Math.max(0, Math.min(opts.limit ?? 50, 1000));
     const offset = Math.max(0, opts.offset ?? 0);
+    const where = ['deleted_at IS NULL'];
+    const args: unknown[] = [];
+    const surname = normalizeText(opts.surname);
+    const place = normalizeText(opts.place);
+    if (surname || place) ensureNorm(this.db);
+    if (surname) {
+      where.push(`((' ' || rz_norm(surname) || ' ') LIKE ? ESCAPE '\\' OR (' ' || rz_norm(birth_surname) || ' ') LIKE ? ESCAPE '\\')`);
+      const like = `% ${likeEscape(surname)} %`;
+      args.push(like, like);
+    }
+    if (place) {
+      where.push(`(rz_norm(birth_place) LIKE ? ESCAPE '\\' OR rz_norm(death_place) LIKE ? ESCAPE '\\')`);
+      const like = `%${likeEscape(place)}%`;
+      args.push(like, like);
+    }
+    if (opts.born_from !== undefined) (where.push('birth_date_sort >= ?'), args.push(Math.max(1, Math.trunc(opts.born_from)) * 10000));
+    if (opts.born_to !== undefined) (where.push('birth_date_sort >= 10000 AND birth_date_sort < ?'), args.push((Math.trunc(opts.born_to) + 1) * 10000));
+    if (opts.living !== undefined) {
+      // Same rule as effectiveLiving(): an explicit flag wins, else no death and born within 110 years.
+      const cutoff = new Date().getUTCFullYear() - 110;
+      const died = "((death_date IS NOT NULL AND death_date <> '') OR death_date_sort IS NOT NULL)";
+      where.push(
+        opts.living
+          ? `(is_living = 1 OR (is_living IS NULL AND NOT ${died} AND birth_date_sort >= 10000 AND birth_date_sort / 10000 > ?))`
+          : `(is_living = 0 OR (is_living IS NULL AND (${died} OR (birth_date_sort >= 10000 AND birth_date_sort / 10000 <= ?))))`,
+      );
+      args.push(cutoff);
+    }
+    const order = {
+      name: 'surname COLLATE NOCASE, given_names COLLATE NOCASE, birth_date_sort',
+      birth: 'birth_date_sort IS NULL, birth_date_sort, surname COLLATE NOCASE, given_names COLLATE NOCASE',
+      '-birth': 'birth_date_sort IS NULL, birth_date_sort DESC, surname COLLATE NOCASE, given_names COLLATE NOCASE',
+      updated: 'updated_at DESC, rowid DESC',
+    }[opts.sort ?? 'name'];
+    const sql = `SELECT id FROM person WHERE ${where.join(' AND ')} ORDER BY ${order}`;
+
     if (opts.q && opts.q.trim()) {
-      const ids = searchPersonIds(this.db, opts.q);
+      const hits = searchPersonIds(this.db, opts.q);
+      let ids: string[];
+      if (where.length === 1 && !opts.sort) ids = hits;
+      else {
+        const matched = (this.db.prepare(sql).all(...args) as { id: string }[]).map((r) => r.id);
+        if (opts.sort) {
+          const hit = new Set(hits);
+          ids = matched.filter((id) => hit.has(id));
+        } else {
+          const ok = new Set(matched);
+          ids = hits.filter((id) => ok.has(id));
+        }
+      }
       return { items: summariesByIds(this.db, ids.slice(offset, offset + limit)), total: ids.length };
     }
-    const total = (this.db.prepare('SELECT COUNT(*) AS n FROM person WHERE deleted_at IS NULL').get() as { n: number }).n;
-    const ids = (
-      this.db
-        .prepare(
-          `SELECT id FROM person WHERE deleted_at IS NULL
-           ORDER BY surname COLLATE NOCASE, given_names COLLATE NOCASE, birth_date_sort LIMIT ? OFFSET ?`,
-        )
-        .all(limit, offset) as { id: string }[]
-    ).map((r) => r.id);
+    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM person WHERE ${where.join(' AND ')}`).get(...args) as { n: number }).n;
+    const ids = (this.db.prepare(`${sql} LIMIT ? OFFSET ?`).all(...args, limit, offset) as { id: string }[]).map((r) => r.id);
     return { items: summariesByIds(this.db, ids), total };
   }
 
@@ -369,6 +479,11 @@ export class Repo {
   }
 
   updateFamily(id: string, patch: Partial<Omit<FamilyInput, 'children'>>): Family {
+    return this.writeFamily(id, patch);
+  }
+
+  /** Updates family fields and, when `children` is given, replaces the child list too. One audit row. */
+  private writeFamily(id: string, patch: Partial<Omit<FamilyInput, 'children'>>, children?: Family['children']): Family {
     return this.tx(() => {
       const before = this.requireFamily(id);
       const next: Record<string, unknown> = { ...before };
@@ -390,6 +505,14 @@ export class Repo {
           marriage_place: next.marriage_place ?? null, divorce_date: next.divorce_date ?? null, notes: next.notes ?? null,
           ext: JSON.stringify(next.external_ids ?? {}), t: now(), id,
         });
+      if (children) {
+        // Links to soft-deleted children are not in the list; leave them alone.
+        this.db
+          .prepare('DELETE FROM family_child WHERE family_id = ? AND child_id IN (SELECT id FROM person WHERE deleted_at IS NULL)')
+          .run(id);
+        const ins = this.db.prepare('INSERT OR REPLACE INTO family_child (family_id, child_id, relation, sort_order) VALUES (?,?,?,?)');
+        for (const c of children) ins.run(id, c.child_id, c.relation, c.sort_order);
+      }
       const after = this.getFamily(id)!;
       this.writeAudit('update', 'family', id, before, after);
       return after;
@@ -864,6 +987,35 @@ export class Repo {
     });
   }
 
+  /** Tasks newest first, each with a summary of its person; `q` is an accent-insensitive substring of title or notes. */
+  listTasksWithPeople(filter: { person_id?: string; status?: TaskStatus; q?: string } = {}): TaskWithPerson[] {
+    const where: string[] = [];
+    const args: unknown[] = [];
+    if (filter.person_id) (where.push('person_id = ?'), args.push(filter.person_id));
+    if (filter.status) (where.push('status = ?'), args.push(filter.status));
+    const q = normalizeText(filter.q);
+    if (q) {
+      ensureNorm(this.db);
+      where.push(`(rz_norm(title) LIKE ? ESCAPE '\\' OR rz_norm(notes) LIKE ? ESCAPE '\\')`);
+      const like = `%${likeEscape(q)}%`;
+      args.push(like, like);
+    }
+    const tasks = this.db
+      .prepare(`SELECT * FROM research_task${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC, rowid DESC`)
+      .all(...args) as ResearchTask[];
+    const people = new Map(this.summaries([...new Set(tasks.map((t) => t.person_id).filter((x): x is string => !!x))]).map((p) => [p.id, p]));
+    return tasks.map((t) => ({ ...t, person: t.person_id ? people.get(t.person_id) ?? null : null }));
+  }
+
+  deleteTask(id: string): void {
+    this.tx(() => {
+      const before = this.getTask(id);
+      if (!before) throw new NotFoundError('research_task', id);
+      this.db.prepare('DELETE FROM research_task WHERE id = ?').run(id);
+      this.writeAudit('delete', 'research_task', id, before, null);
+    });
+  }
+
   // ---------------------------------------------------------------- read models
 
   /** Parent ids (any child relation) of a person. */
@@ -1265,6 +1417,251 @@ export class Repo {
       this.db.prepare('DELETE FROM api_token WHERE id = ?').run(id);
       this.writeAudit('delete', 'api_token', id, before, null);
     });
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  getSettings(): Settings {
+    const rows = this.db.prepare('SELECT key, value FROM app_setting').all() as { key: string; value: string | null }[];
+    const m = new Map(rows.map((r) => [r.key, r.value]));
+    const home = m.get('home_person_id') ?? null;
+    return {
+      // A home person who was deleted since is no home person.
+      home_person_id: home && this.getPerson(home) ? home : null,
+      tree_name: m.get('tree_name') ?? null,
+    };
+  }
+
+  updateSettings(patch: Partial<Settings>): Settings {
+    return this.tx(() => {
+      const before = this.getSettings();
+      const next: Settings = { ...before };
+      if (patch.home_person_id !== undefined) {
+        if (patch.home_person_id) this.requirePerson(patch.home_person_id);
+        next.home_person_id = patch.home_person_id || null;
+      }
+      if (patch.tree_name !== undefined) next.tree_name = patch.tree_name?.trim() || null;
+      const put = this.db.prepare('INSERT INTO app_setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+      for (const k of SETTING_KEYS) put.run(k, next[k]);
+      if (SETTING_KEYS.some((k) => before[k] !== next[k])) this.writeAudit('update', 'setting', 'settings', before, next);
+      return next;
+    });
+  }
+
+  // ---------------------------------------------------------------- surnames & statistics
+
+  /** Surname index: surname and birth surname both count (once per person per spelling group). */
+  surnames(): SurnameCount[] {
+    const rows = this.db
+      .prepare('SELECT surname, birth_surname FROM person WHERE deleted_at IS NULL')
+      .all() as { surname: string | null; birth_surname: string | null }[];
+    const values: string[] = [];
+    for (const r of rows) {
+      const seen = new Set<string>();
+      for (const v of [r.surname, r.birth_surname]) {
+        const k = normalizeText(v);
+        if (v && k && !seen.has(k)) (seen.add(k), values.push(v));
+      }
+    }
+    return groupSpellings(values).map((g) => ({ surname: g.label, count: g.count }));
+  }
+
+  statsDetails(): StatsDetails {
+    const rows = this.db
+      .prepare('SELECT id, birth_date_sort, death_date_sort, birth_place, death_place FROM person WHERE deleted_at IS NULL')
+      .all() as { id: string; birth_date_sort: number | null; death_date_sort: number | null; birth_place: string | null; death_place: string | null }[];
+
+    const decades = new Map<number, { births: number; deaths: number }>();
+    const bump = (year: number | null, k: 'births' | 'deaths') => {
+      if (year === null) return;
+      const d = Math.floor(year / 10) * 10;
+      const e = decades.get(d) ?? { births: 0, deaths: 0 };
+      e[k]++;
+      decades.set(d, e);
+    };
+    const places: string[] = [];
+    const lives: { id: string; birth: number; age: number }[] = [];
+    for (const r of rows) {
+      const by = yearOfSort(r.birth_date_sort);
+      const dy = yearOfSort(r.death_date_sort);
+      bump(by, 'births');
+      bump(dy, 'deaths');
+      for (const pl of [r.birth_place, r.death_place]) if (pl && pl.trim()) places.push(pl);
+      if (by !== null && dy !== null && dy >= by) lives.push({ id: r.id, birth: r.birth_date_sort!, age: dy - by });
+    }
+
+    const oldest = rows
+      .filter((r) => yearOfSort(r.birth_date_sort) !== null)
+      .sort((a, b) => a.birth_date_sort! - b.birth_date_sort!)
+      .slice(0, 5)
+      .map((r) => r.id);
+    const longest = [...lives].sort((a, b) => b.age - a.age || a.birth - b.birth).slice(0, 5);
+    const ages = new Map(longest.map((l) => [l.id, l.age]));
+    const avg = lives.length ? Math.round((lives.reduce((n, l) => n + l.age, 0) / lives.length) * 10) / 10 : null;
+
+    const count = (sql: string) => (this.db.prepare(sql).get() as { n: number }).n;
+    return {
+      by_decade: [...decades.entries()].sort((a, b) => a[0] - b[0]).map(([decade, v]) => ({ decade, ...v })),
+      top_surnames: this.surnames().slice(0, 15),
+      top_places: groupSpellings(places).slice(0, 15).map((g) => ({ place: g.label, count: g.count })),
+      avg_lifespan: avg,
+      oldest_ancestors: this.summaries(oldest),
+      longest_lived: this.summaries(longest.map((l) => l.id)).map((p) => ({ ...p, age: ages.get(p.id)! })),
+      max_generations: this.maxGenerations(),
+      // "Open" means not done yet (open or doing).
+      tasks_open: count("SELECT COUNT(*) AS n FROM research_task WHERE status <> 'done'"),
+      conflicts_open: count("SELECT COUNT(*) AS n FROM research_task WHERE status <> 'done' AND title LIKE 'Conflito%'"),
+    };
+  }
+
+  /** People in the longest parent-to-child chain (1 for a tree without parent links, 0 when empty). */
+  private maxGenerations(): number {
+    const links = this.db
+      .prepare(
+        `SELECT fc.child_id AS c, f.partner1_id AS a, f.partner2_id AS b FROM family_child fc
+         JOIN family f ON f.id = fc.family_id AND f.deleted_at IS NULL
+         JOIN person ch ON ch.id = fc.child_id AND ch.deleted_at IS NULL
+         WHERE fc.relation NOT IN ('step','foster')`,
+      )
+      .all() as { c: string; a: string | null; b: string | null }[];
+    const active = new Set(this.allPersonIds());
+    const parents = new Map<string, string[]>();
+    for (const l of links) {
+      for (const p of [l.a, l.b]) {
+        if (!p || !active.has(p)) continue;
+        const list = parents.get(l.c) ?? [];
+        list.push(p);
+        parents.set(l.c, list);
+      }
+    }
+    const depth = new Map<string, number>();
+    const visiting = new Set<string>();
+    // Iterative post-order DFS: trees can be deep and data can (wrongly) contain cycles.
+    const solve = (start: string): number => {
+      const stack: string[] = [start];
+      while (stack.length) {
+        const id = stack[stack.length - 1]!;
+        if (depth.has(id)) (stack.pop(), visiting.delete(id));
+        else if (!visiting.has(id)) {
+          visiting.add(id);
+          for (const p of parents.get(id) ?? []) if (!depth.has(p) && !visiting.has(p)) stack.push(p);
+        } else {
+          let best = 0;
+          for (const p of parents.get(id) ?? []) best = Math.max(best, depth.get(p) ?? 0);
+          depth.set(id, best + 1);
+          visiting.delete(id);
+          stack.pop();
+        }
+      }
+      return depth.get(start)!;
+    };
+    let max = 0;
+    for (const id of active) max = Math.max(max, solve(id));
+    return max;
+  }
+
+  // ---------------------------------------------------------------- undo
+
+  /**
+   * Reverts one audit entry: a create is removed, an update writes its `before` back, a delete is
+   * restored. Refused (ConflictError) when a newer entry exists for the same entity, and (Error)
+   * for changes that cannot be reverted. The revert is itself audited.
+   */
+  undoAudit(auditId: number): UndoResult {
+    return this.tx(() => {
+      const e = this.getAudit(auditId);
+      if (!e) throw new NotFoundError('audit entry', String(auditId));
+      if (e.action === 'merge' || e.action === 'import') throw new Error(`a ${e.action} cannot be undone`);
+      if (!e.entity_id || !UNDOABLE.has(e.entity)) throw new Error(`changes to ${e.entity} cannot be undone`);
+      const newer = this.db
+        .prepare('SELECT id FROM audit_log WHERE entity = ? AND entity_id = ? AND id > ? ORDER BY id LIMIT 1')
+        .get(e.entity, e.entity_id, e.id) as { id: number } | undefined;
+      if (newer) throw new ConflictError(`${e.entity} ${e.entity_id} changed after this entry (see audit entry ${newer.id}); undo that first`);
+      const id = e.entity_id;
+      const before = (e.before ?? {}) as Record<string, unknown>;
+      const pick = (keys: readonly string[]) => Object.fromEntries(keys.filter((k) => k in before).map((k) => [k, before[k]]));
+
+      if (e.action === 'create') {
+        switch (e.entity) {
+          case 'person': this.deletePerson(id); break;
+          case 'family': this.deleteFamily(id); break;
+          case 'event': this.deleteEvent(id); break;
+          case 'citation': this.deleteCitation(id); break;
+          case 'research_task': this.deleteTask(id); break;
+          case 'source': this.deleteSource(id); break;
+          default: throw new Error(`creating a ${e.entity} cannot be undone`);
+        }
+      } else if (e.action === 'update') {
+        switch (e.entity) {
+          case 'person': this.updatePerson(id, pick(PERSON_FIELDS) as PersonInput); break;
+          case 'family': this.writeFamily(id, pick(FAMILY_FIELDS), (before.children as Family['children'] | undefined) ?? []); break;
+          case 'event': this.updateEvent(id, pick(EVENT_FIELDS) as EventInput); break;
+          case 'research_task': this.updateTask(id, pick(['person_id', 'title', 'status', 'notes']) as Partial<TaskInput>); break;
+          case 'source': this.updateSource(id, pick(['title', 'author', 'publication', 'repository', 'url', 'notes'])); break;
+          case 'media': this.updateMedia(id, pick(['title', 'description', 'date', 'place', 'original_name'])); break;
+          case 'setting': this.updateSettings(pick(SETTING_KEYS) as Partial<Settings>); break;
+          default: throw new Error(`changes to ${e.entity} cannot be undone`);
+        }
+      } else {
+        this.restoreDeleted(e.entity, id, before);
+      }
+      return { ok: true, entity: e.entity, entity_id: id };
+    });
+  }
+
+  /** Brings back a deleted row: clears deleted_at (person, family) or re-inserts it (event, citation, task, source). */
+  private restoreDeleted(entity: string, id: string, before: Record<string, unknown>): void {
+    const t = now();
+    const reinsert = (table: string, cols: readonly string[]) => {
+      if (this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) throw new ConflictError(`${entity} ${id} already exists`);
+      this.db
+        .prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+        .run(...cols.map((c) => (before[c] === undefined ? null : before[c])));
+    };
+    let after: unknown;
+    switch (entity) {
+      case 'person':
+        if (!this.db.prepare('UPDATE person SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL').run(t, id).changes) {
+          throw new ConflictError(`person ${id} is not deleted`);
+        }
+        after = this.getPerson(id);
+        break;
+      case 'family':
+        if (!this.db.prepare('UPDATE family SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL').run(t, id).changes) {
+          throw new ConflictError(`family ${id} is not deleted`);
+        }
+        after = this.getFamily(id);
+        break;
+      case 'event':
+        reinsert('event', ['id', 'person_id', 'family_id', 'type', 'custom_type', 'date', 'date_sort', 'place', 'description', 'notes', 'created_at', 'updated_at']);
+        after = this.getEvent(id);
+        break;
+      case 'citation':
+        reinsert('citation', ['id', 'source_id', 'person_id', 'family_id', 'event_id', 'page', 'quality', 'text', 'created_at']);
+        after = this.getCitation(id);
+        break;
+      case 'research_task':
+        reinsert('research_task', ['id', 'person_id', 'title', 'status', 'notes', 'created_at', 'updated_at']);
+        after = this.getTask(id);
+        break;
+      case 'source':
+        reinsert('source', ['id', 'title', 'author', 'publication', 'repository', 'url', 'notes', 'created_at']);
+        after = this.getSource(id);
+        break;
+      default:
+        throw new Error(`deleting a ${entity} cannot be undone`);
+    }
+    // A restore is recorded as a create, so undoing it deletes the row again.
+    this.writeAudit('create', entity, id, null, after);
+  }
+
+  /** Hard delete of a source no citation uses (undo of its creation). */
+  private deleteSource(id: string): void {
+    const before = this.getSource(id);
+    if (!before) throw new NotFoundError('source', id);
+    if (this.db.prepare('SELECT 1 FROM citation WHERE source_id = ? LIMIT 1').get(id)) throw new Error('the source is still cited; remove its citations first');
+    this.db.prepare('DELETE FROM source WHERE id = ?').run(id);
+    this.writeAudit('delete', 'source', id, before, null);
   }
 
   // ---------------------------------------------------------------- misc

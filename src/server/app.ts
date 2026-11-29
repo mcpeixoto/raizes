@@ -11,14 +11,14 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { ZodError, z } from 'zod';
 import {
-  type Db, type Media, type Role, type User, NotFoundError, Repo, SESSION_DAYS, exportGedcom, relationship,
+  type Db, type Media, type Role, type User, ConflictError, NotFoundError, Repo, SESSION_DAYS, exportGedcom, relationship,
 } from '../core/index.js';
 import { mountMcp } from '../mcp/http.js';
 import { INLINE_MIME, MAX_MEDIA_BYTES, MEDIA_FILE_RE, MediaError, ingestMedia } from './media.js';
 import { generatePassword } from './passwords.js';
 import {
-  childRelationSchema, citationSchema, eventSchema, familyCreateSchema, familyPatchSchema, idSchema, personSchema,
-  roleSchema, sourceSchema, taskPatchSchema, taskSchema, taskStatusSchema,
+  childRelationSchema, citationSchema, eventSchema, familyCreateSchema, familyPatchSchema, idSchema, peopleSortSchema,
+  personSchema, roleSchema, settingsPatchSchema, sourceSchema, taskPatchSchema, taskSchema, taskStatusSchema,
 } from './schemas.js';
 import { runImport } from './transfer.js';
 import { exportZipStream } from './transfer.js';
@@ -42,7 +42,11 @@ export interface AppOptions {
   /** Log one line per request (paths only, tokens redacted). */
   log?: boolean;
   importMaxBytes?: number;
+  /** Exposed by GET /api/public/config so the web app can show its landing page. */
+  landingEnabled?: boolean;
 }
+
+export const REPO_URL = 'https://github.com/mcpeixoto/raizes';
 
 export interface AuthInfo {
   user: User;
@@ -76,6 +80,20 @@ function intParam(v: string | undefined, dflt: number, min: number, max: number)
   const n = Number(v);
   if (!Number.isFinite(n)) fail(400, `invalid number: ${v}`);
   return Math.max(min, Math.min(max, Math.trunc(n)));
+}
+
+function optInt(v: string | undefined, name: string): number | undefined {
+  if (v === undefined || v === '') return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n)) fail(400, `${name} must be a whole number`);
+  return n;
+}
+
+function optBool(v: string | undefined, name: string): boolean | undefined {
+  if (v === undefined || v === '') return undefined;
+  if (v === 'true' || v === '1') return true;
+  if (v === 'false' || v === '0') return false;
+  fail(400, `${name} must be true or false`);
 }
 
 function formString(v: unknown): string | undefined {
@@ -169,6 +187,7 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
       return c.json({ error: msg }, 400);
     }
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
+    if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
     if (err instanceof MediaError) return c.json({ error: err.message }, err.status);
     const code = (err as { code?: string }).code;
     if (err.name === 'SqliteError' && code?.startsWith('SQLITE_CONSTRAINT')) {
@@ -183,6 +202,12 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
   app.notFound((c) => c.json({ error: 'not found' }, 404));
 
   app.get('/healthz', (c) => c.json({ status: 'ok', version }));
+
+  // The only unauthenticated /api route: instance flags for the web app, never tree data.
+  app.get('/api/public/config', (c) => {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ landing_enabled: !!opts.landingEnabled, version, repo_url: REPO_URL });
+  });
 
   // ------------------------------------------------------------ auth
 
@@ -251,7 +276,7 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
   };
 
   app.use('/api/*', async (c, next) => {
-    if (c.req.path === '/api/auth/login' || c.req.path === '/api/auth/logout') return next();
+    if (c.req.path === '/api/auth/login' || c.req.path === '/api/auth/logout' || c.req.path === '/api/public/config') return next();
     return authenticate(c, next);
   });
   app.use('/media/*', authenticate);
@@ -279,10 +304,32 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
 
   app.get('/api/stats', (c) => c.json(c.var.repo.stats()));
 
+  app.get('/api/stats/details', (c) => c.json(c.var.repo.statsDetails()));
+
   app.get('/api/people', (c) => {
-    const q = c.req.query('q');
-    return c.json(c.var.repo.listPeople({ q, limit: intParam(c.req.query('limit'), 50, 0, 1000), offset: intParam(c.req.query('offset'), 0, 0, 1e9) }));
+    const q = (k: string) => c.req.query(k);
+    const sort = q('sort');
+    return c.json(
+      c.var.repo.listPeople({
+        q: q('q'),
+        surname: q('surname'),
+        place: q('place'),
+        born_from: optInt(q('born_from'), 'born_from'),
+        born_to: optInt(q('born_to'), 'born_to'),
+        living: optBool(q('living'), 'living'),
+        sort: sort ? peopleSortSchema.parse(sort) : undefined,
+        limit: intParam(q('limit'), 50, 0, 1000),
+        offset: intParam(q('offset'), 0, 0, 1e9),
+      }),
+    );
   });
+
+  app.get('/api/surnames', (c) => c.json({ items: c.var.repo.surnames() }));
+
+  // ------------------------------------------------------------ settings
+
+  app.get('/api/settings', (c) => c.json(c.var.repo.getSettings()));
+  app.patch('/api/settings', async (c) => c.json(c.var.repo.updateSettings(await jsonBody(c, settingsPatchSchema))));
 
   app.post('/api/people', async (c) => c.json(c.var.repo.createPerson(await jsonBody(c, personSchema)), 201));
 
@@ -476,10 +523,18 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
 
   app.get('/api/tasks', (c) => {
     const status = c.req.query('status');
-    return c.json({ items: c.var.repo.listTasks({ person_id: c.req.query('person_id'), status: status ? taskStatusSchema.parse(status) : undefined }) });
+    return c.json({
+      items: c.var.repo.listTasksWithPeople({
+        person_id: c.req.query('person_id'), status: status ? taskStatusSchema.parse(status) : undefined, q: c.req.query('q'),
+      }),
+    });
   });
   app.post('/api/tasks', async (c) => c.json(c.var.repo.createTask(await jsonBody(c, taskSchema)), 201));
   app.patch('/api/tasks/:id', async (c) => c.json(c.var.repo.updateTask(c.req.param('id'), await jsonBody(c, taskPatchSchema))));
+  app.delete('/api/tasks/:id', (c) => {
+    c.var.repo.deleteTask(c.req.param('id'));
+    return c.json({ ok: true });
+  });
 
   // ------------------------------------------------------------ import / export
 
@@ -522,7 +577,20 @@ export function createApp(opts: AppOptions): Hono<AppEnv> {
       },
     }));
 
-  app.get('/api/audit', (c) => c.json({ items: c.var.repo.audit(intParam(c.req.query('limit'), 50, 1, 1000), c.req.query('entity_id')) }));
+  app.get('/api/audit', (c) =>
+    c.json({
+      items: c.var.repo.auditQuery({
+        limit: intParam(c.req.query('limit'), 50, 1, 1000),
+        offset: intParam(c.req.query('offset'), 0, 0, 1e9),
+        entity: c.req.query('entity') || undefined,
+        entity_id: c.req.query('entity_id') || undefined,
+      }),
+    }));
+  app.post('/api/audit/:id/undo', (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) fail(400, 'invalid audit id');
+    return c.json(c.var.repo.undoAudit(id));
+  });
 
   // ------------------------------------------------------------ tokens & users (owner)
 

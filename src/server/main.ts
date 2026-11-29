@@ -14,6 +14,7 @@ const app = createApp({
   publicUrl: config.publicUrl,
   cookieSecure: config.cookieSecure,
   trustProxy: config.trustProxy,
+  landingEnabled: config.landingEnabled,
   log: true,
 });
 serveWeb(app, config.webDist);

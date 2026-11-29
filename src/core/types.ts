@@ -193,3 +193,49 @@ export interface User {
   role: Role;
   created_at: string;
 }
+
+export interface Settings {
+  home_person_id: string | null;
+  tree_name: string | null;
+}
+
+export type PeopleSort = 'name' | 'birth' | '-birth' | 'updated';
+
+export interface PeopleQuery {
+  q?: string;
+  /** Matches surname or birth_surname, accent-insensitive, as whole word(s). */
+  surname?: string;
+  /** Accent-insensitive substring of birth_place or death_place. */
+  place?: string;
+  born_from?: number;
+  born_to?: number;
+  living?: boolean;
+  sort?: PeopleSort;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SurnameCount {
+  surname: string;
+  count: number;
+}
+
+export interface StatsDetails {
+  by_decade: { decade: number; births: number; deaths: number }[];
+  top_surnames: SurnameCount[];
+  top_places: { place: string; count: number }[];
+  avg_lifespan: number | null;
+  oldest_ancestors: PersonSummary[];
+  longest_lived: (PersonSummary & { age: number })[];
+  max_generations: number;
+  tasks_open: number;
+  conflicts_open: number;
+}
+
+export type TaskWithPerson = ResearchTask & { person: PersonSummary | null };
+
+export interface UndoResult {
+  ok: true;
+  entity: string;
+  entity_id: string;
+}

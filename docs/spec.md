@@ -6,7 +6,8 @@ photos and documents, calculates kinship between any two people, and exposes the
 to AI assistants through an MCP server.
 
 **The code is public. The data never is.** No tree data, photo, `.ged` file or database is
-ever committed. Every page and API route requires a login, except `/healthz` and `/login`.
+ever committed. Every page and API route requires a login, except `/healthz`, `/login` and `/api/public/config`
+(instance flags only, never tree data).
 
 ## Layout
 
@@ -50,6 +51,7 @@ plus an integer `*_sort` (YYYYMMDD, unknown parts = 00, null if unparseable) for
 | `app_user` | id, email (unique), name, password_hash (scrypt), role (`owner`/`editor`/`viewer`), created_at |
 | `session` | id (random 32 bytes hex), user_id, expires_at |
 | `api_token` | id, user_id, name, token_hash (sha256), created_at, last_used_at |
+| `app_setting` | key (PK), value — `home_person_id`, `tree_name` |
 | `audit_log` | id, at, actor (`user:<id>` / `token:<id>` / `import:<file>`), action (`create`/`update`/`delete`/`merge`/`import`), entity, entity_id, before (JSON), after (JSON) |
 
 `person_fts` is an FTS5 table over given_names, surname, birth_surname, nickname, birth_place,
@@ -103,7 +105,11 @@ POST   /api/auth/login {email,password}        -> sets cookie `raizes_session`
 POST   /api/auth/logout
 GET    /api/auth/me
 GET    /api/stats                              -> {people, families, media, sources, living, earliest_year}
-GET    /api/people?q=&limit=&offset=           -> {items: PersonSummary[], total}
+GET    /api/stats/details                      -> {by_decade, top_surnames, top_places, avg_lifespan, oldest_ancestors, longest_lived, max_generations, tasks_open, conflicts_open}
+GET    /api/people?q=&surname=&place=&born_from=&born_to=&living=&sort=name|birth|-birth|updated&limit=&offset=
+                                               -> {items: PersonSummary[], total}
+GET    /api/surnames                           -> {items: {surname, count}[]}
+GET    /api/settings   PATCH /api/settings     -> {home_person_id, tree_name}
 POST   /api/people                             -> Person
 GET    /api/people/:id                         -> PersonDetail (person + parents + partners/families + children + siblings + events + media + citations + tasks)
 PATCH  /api/people/:id
@@ -122,12 +128,15 @@ GET    /api/media?person_id=    PATCH /api/media/:id   DELETE /api/media/:id
 POST   /api/media/:id/links {person_id|family_id|event_id, is_primary?}   DELETE /api/media/:id/links
 GET    /media/:file                            -> the file (auth required, Cache-Control private)
 POST   /api/sources  GET /api/sources  POST /api/citations  DELETE /api/citations/:id
-GET    /api/tasks  POST /api/tasks  PATCH /api/tasks/:id
+GET    /api/tasks?status=&person_id=&q=        -> {items: (ResearchTask & {person})[]}
+POST   /api/tasks  PATCH /api/tasks/:id  DELETE /api/tasks/:id
 POST   /api/import (multipart: file = .ged or .zip, mode = merge|replace)  -> ImportReport
 GET    /api/export.ged   GET /api/export.zip
-GET    /api/audit?limit=
+GET    /api/audit?limit=&offset=&entity=&entity_id=
+POST   /api/audit/:id/undo                     -> {ok, entity, entity_id}; 409 if the entity changed since, 400 for merge/import
 GET    /api/tokens  POST /api/tokens {name} -> {token (shown once)}  DELETE /api/tokens/:id
 GET    /healthz                                -> {"status":"ok","version":"…"}  (no auth)
+GET    /api/public/config                      -> {landing_enabled, version, repo_url}  (no auth, no tree data)
 ```
 
 Roles: `viewer` reads, `editor` writes, `owner` also manages users and tokens.
@@ -143,7 +152,8 @@ Tools (zod-validated input, JSON text output):
 `add_event`, `update_event`, `add_source`, `add_citation`, `add_note_to_bio` (append markdown),
 `attach_media_from_url`, `attach_media_base64`, `list_media`, `find_duplicates`, `merge_people`,
 `list_research_tasks`, `add_research_task`, `update_research_task`, `tree_stats`,
-`recent_changes`, `export_gedcom`.
+`recent_changes`, `export_gedcom`, `get_settings`, `set_home_person`, `list_surnames`,
+`tree_statistics`, `undo_change`.
 
 Every write the MCP makes is in `audit_log` with `actor = token:<id>`.
 

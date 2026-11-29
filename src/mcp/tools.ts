@@ -2,10 +2,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { NotFoundError, type Role, Repo, exportGedcom, relationship, searchPeople } from '../core/index.js';
+import { ConflictError, NotFoundError, type Role, Repo, exportGedcom, relationship } from '../core/index.js';
 import { type DownloadOptions, MediaError, downloadUrl, ingestMedia } from '../server/media.js';
 import {
-  childRelationSchema, citationShape, eventShape, idSchema, personShape, sourceShape, taskStatusSchema,
+  childRelationSchema, citationShape, eventShape, idSchema, peopleSortSchema, personShape, sourceShape, taskStatusSchema,
 } from '../server/schemas.js';
 
 export interface ToolContext {
@@ -53,6 +53,7 @@ export const TOOL_NAMES = [
   'add_relationship', 'remove_relationship', 'add_event', 'update_event', 'add_source', 'add_citation', 'add_note_to_bio',
   'attach_media_from_url', 'attach_media_base64', 'list_media', 'find_duplicates', 'merge_people', 'list_research_tasks',
   'add_research_task', 'update_research_task', 'tree_stats', 'recent_changes', 'export_gedcom',
+  'get_settings', 'set_home_person', 'list_surnames', 'tree_statistics', 'undo_change',
 ] as const;
 
 const mediaMeta = {
@@ -82,7 +83,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         if (!annotations.readOnlyHint && ctx.role === 'viewer') throw new ToolError('This API token belongs to a viewer: it can read the tree but not change it.');
         return json(absolutize(await fn(args), ctx.publicUrl));
       } catch (e) {
-        const known = e instanceof ToolError || e instanceof NotFoundError || e instanceof MediaError || (e as Error).constructor === Error;
+        const known = e instanceof ToolError || e instanceof NotFoundError || e instanceof ConflictError || e instanceof MediaError
+          || (e as Error).constructor === Error;
         if (!known) console.error(`MCP tool ${name} failed:`, e);
         return { isError: true, content: [{ type: 'text', text: known ? (e as Error).message : 'internal error' }] } satisfies CallToolResult;
       }
@@ -95,10 +97,20 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   tool(
     'search_people',
-    `Find people in the family tree by name, nickname, place, occupation or biography text. Accent- and case-insensitive prefix match ("conceicao" finds "Conceição"). Use this first to get person ids for every other tool. Returns [{id, display_name, sex, birth_year, death_year, birth_place, is_living, photo_url}]. ${DATA_NOTE}`,
-    { query: z.string().min(1).max(200).describe('Words to search, e.g. "Maria Silva Bragança".'), limit: z.number().int().min(1).max(100).optional().describe('Default 20.') },
+    `Find people in the family tree by name, nickname, place, occupation or biography text, optionally narrowed by surname, place, birth years or living status. Accent- and case-insensitive prefix match ("conceicao" finds "Conceição"). Use this first to get person ids for every other tool. Give a query, filters, or both. Returns [{id, display_name, sex, birth_year, death_year, birth_place, is_living, photo_url}]. ${DATA_NOTE}`,
+    {
+      query: z.string().max(200).optional().describe('Words to search, e.g. "Maria Silva Bragança".'),
+      surname: z.string().max(200).optional().describe('Only people with this surname or birth surname (whole word, accents ignored), e.g. "Gonçalves". See list_surnames.'),
+      place: z.string().max(300).optional().describe('Only people born or died in a place containing this text, e.g. "Vila Real".'),
+      born_from: z.number().int().optional().describe('Born in or after this year.'),
+      born_to: z.number().int().optional().describe('Born in or before this year.'),
+      living: z.boolean().optional().describe('true: only living people; false: only the deceased.'),
+      sort: peopleSortSchema.optional().describe('name (default without query), birth, -birth (newest first) or updated. Without sort a query keeps relevance order.'),
+      limit: z.number().int().min(1).max(100).optional().describe('Default 20.'),
+      offset: z.number().int().min(0).optional(),
+    },
     RO,
-    ({ query, limit }) => searchPeople(repo.db, query, limit ?? 20),
+    ({ query, limit, offset, ...filters }) => repo.listPeople({ q: query, ...filters, limit: limit ?? 20, offset: offset ?? 0 }).items,
   );
 
   tool(
@@ -338,10 +350,53 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
 
   tool(
     'recent_changes',
-    'The latest changes to the tree from the audit log (who: user:<id>, token:<id> or import:<file>; what: create/update/delete/merge/import), newest first.',
+    'The latest changes to the tree from the audit log (who: user:<id>, token:<id> or import:<file>; what: create/update/delete/merge/import), newest first. Each entry has an id that undo_change takes.',
     { limit: z.number().int().min(1).max(200).optional().describe('Default 20.') },
     RO,
     ({ limit }) => repo.audit(limit ?? 20).map((e) => ({ ...e, before: undefined })),
+  );
+
+  tool(
+    'get_settings',
+    'Instance settings: home_person_id (the person the family tree is centred on, usually the owner; use it as "me" for find_relationship) and tree_name.',
+    {},
+    RO,
+    () => {
+      const s = repo.getSettings();
+      return { ...s, home_person: s.home_person_id ? repo.summary(s.home_person_id) : null };
+    },
+  );
+
+  tool(
+    'set_home_person',
+    `Set the home person the tree opens on (pass null to clear). Only when the user asks. ${ID_NOTE}`,
+    { person_id: idSchema.nullable() },
+    WRITE,
+    ({ person_id }) => repo.updateSettings({ home_person_id: person_id }),
+  );
+
+  tool(
+    'list_surnames',
+    `Every surname in the tree with how many people carry it (surname or birth surname, accents ignored), most common first. Use a surname with search_people's surname filter. ${DATA_NOTE}`,
+    { limit: z.number().int().min(1).max(1000).optional().describe('Default 100.') },
+    RO,
+    ({ limit }) => repo.surnames().slice(0, limit ?? 100),
+  );
+
+  tool(
+    'tree_statistics',
+    'Detailed statistics: births and deaths per decade, top 15 surnames and places, average lifespan in years, the 5 oldest ancestors, the 5 longest-lived people with their age, the longest generation chain, and counts of open research tasks and open import conflicts. For plain counts use tree_stats.',
+    {},
+    RO,
+    () => repo.statsDetails(),
+  );
+
+  tool(
+    'undo_change',
+    'Revert one change listed by recent_changes, by its audit id: a creation is removed, an update is rolled back to the previous values, a deletion is restored. Refused when the same record changed again later (undo the newer change first) and for merges and imports. The revert itself is logged. Confirm with the user first.',
+    { audit_id: z.number().int().min(1).describe('The id of the entry in recent_changes.') },
+    DESTRUCTIVE,
+    ({ audit_id }) => repo.undoAudit(audit_id),
   );
 
   tool(

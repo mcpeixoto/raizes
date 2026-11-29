@@ -4,7 +4,7 @@ export { openDb, migrate, type Db } from './db.js';
 export { MIGRATIONS, type Migration } from './migrations.js';
 export { parseGedcomDate, dateSort, dateYear, type ParsedDate } from './dates.js';
 export {
-  Repo, NotFoundError, hashPassword, checkPassword, SESSION_DAYS,
+  Repo, NotFoundError, ConflictError, hashPassword, checkPassword, SESSION_DAYS,
   type AuditAction, type FamilyInput, type EventInput, type MediaInput, type MediaPatch, type MediaTarget,
   type SourceInput, type CitationInput, type TaskInput, type ApiToken, type Session,
 } from './repo.js';
