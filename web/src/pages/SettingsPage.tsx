@@ -1,0 +1,163 @@
+import { useState, type FormEvent } from 'react';
+import { api } from '../api/client';
+import type { CreatedToken, Role } from '../api/types';
+import { useAuth } from '../auth';
+import { formatDateTime } from '../format';
+import { useAsync } from '../hooks';
+import { useI18n, type MsgKey } from '../i18n';
+
+export function mcpSnippet(origin: string, token: string): string {
+  return JSON.stringify(
+    { mcpServers: { raizes: { type: 'http', url: `${origin}/mcp`, headers: { Authorization: `Bearer ${token}` } } } },
+    null,
+    2,
+  );
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const { t } = useI18n();
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="small"
+      aria-label={label}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        } catch {
+          // clipboard blocked: the text is still selectable on screen
+        }
+      }}
+    >
+      {done ? t('common.copied') : t('common.copy')}
+    </button>
+  );
+}
+
+export function SettingsPage() {
+  const { t, lang, setLang } = useI18n();
+  const { user } = useAuth();
+  const tokens = useAsync(() => api.listTokens(), []);
+  const isOwner = user?.role === 'owner';
+  const users = useAsync(() => (isOwner ? api.listUsers().catch(() => null) : Promise.resolve(null)), [isOwner]);
+  const [name, setName] = useState('');
+  const [created, setCreated] = useState<CreatedToken | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setError(null);
+    try {
+      setCreated(await api.createToken(name.trim()));
+      setName('');
+      tokens.reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const snippet = created ? mcpSnippet(window.location.origin, created.token) : '';
+
+  return (
+    <div className="narrow">
+      <h1>{t('settings.title')}</h1>
+
+      <section className="card">
+        <h2>
+          <label htmlFor="lang">{t('nav.language')}</label>
+        </h2>
+        <select id="lang" value={lang} onChange={(e) => setLang(e.target.value as 'pt' | 'en')}>
+          <option value="pt">Português</option>
+          <option value="en">English</option>
+        </select>
+      </section>
+
+      <section className="card" aria-labelledby="tokens-h">
+        <h2 id="tokens-h">{t('settings.tokens')}</h2>
+        <p className="muted">{t('settings.tokens.help')}</p>
+        <form className="row" onSubmit={create}>
+          <label htmlFor="token-name" className="visually-hidden">
+            {t('settings.tokens.name')}
+          </label>
+          <input id="token-name" value={name} placeholder={t('settings.tokens.name')} onChange={(e) => setName(e.target.value)} />
+          <button type="submit" className="primary">
+            {t('settings.tokens.create')}
+          </button>
+        </form>
+        {error && <p className="error">{t('common.error', { msg: error })}</p>}
+
+        {created && (
+          <div className="token-once" role="status">
+            <p className="warn">{t('settings.tokens.once')}</p>
+            <div className="row">
+              <code className="token" data-testid="new-token">
+                {created.token}
+              </code>
+              <CopyButton text={created.token} label={`${t('common.copy')} token`} />
+            </div>
+            <h3>{t('settings.tokens.mcp')}</h3>
+            <pre className="snippet" data-testid="mcp-snippet">
+              {snippet}
+            </pre>
+            <div className="actions">
+              <CopyButton text={snippet} label={`${t('common.copy')} MCP`} />
+              <button type="button" className="small" onClick={() => setCreated(null)}>
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <ul className="token-list">
+          {tokens.data?.map((tok) => (
+            <li key={tok.id}>
+              <span>
+                <strong>{tok.name}</strong>
+                <span className="muted">
+                  {' '}
+                  · {t('settings.tokens.created')} {formatDateTime(tok.created_at, lang)} · {t('settings.tokens.lastUsed')}{' '}
+                  {tok.last_used_at ? formatDateTime(tok.last_used_at, lang) : t('settings.tokens.never')}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="small danger"
+                onClick={async () => {
+                  if (!window.confirm(t('settings.tokens.revokeConfirm', { name: tok.name }))) return;
+                  try {
+                    await api.revokeToken(tok.id);
+                  } catch (err) {
+                    setError((err as Error).message);
+                  }
+                  tokens.reload();
+                }}
+              >
+                {t('settings.tokens.revoke')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {isOwner && users.data && (
+        <section className="card" aria-labelledby="users-h">
+          <h2 id="users-h">{t('settings.users')}</h2>
+          <ul className="token-list">
+            {users.data.map((u) => (
+              <li key={u.id}>
+                <span>
+                  <strong>{u.name ?? u.email}</strong> <span className="muted">{u.email}</span>
+                </span>
+                <span className="badge">{t(`settings.role.${u.role as Role}` as MsgKey)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
