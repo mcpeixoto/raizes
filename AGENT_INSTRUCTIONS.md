@@ -207,8 +207,8 @@ A correction that only lives in a chat log gets repeated next week.
 
 ```bash
 npm ci && npm --prefix web ci
-npm run typecheck
-npm test
+npm run typecheck && npm --prefix web run typecheck
+npm test && npm --prefix web test
 npm run build
 ```
 
