@@ -26,6 +26,55 @@ npm start
 
 Or with Docker: `docker compose up -d` (see `docker-compose.yml`).
 
+The first account created with `user:create` is an owner; later ones default to viewer.
+Configuration is by environment (see `.env.example`): `PORT`, `DATA_DIR`, `PUBLIC_URL`,
+`COOKIE_SECURE=1` behind HTTPS, and `TRUST_PROXY=0` if the server is exposed without a reverse proxy.
+
+## Ligar ao Claude (MCP)
+
+Create an API token in Settings (owners only) and give it to the assistant. Every change made
+through the token is in the audit log as `token:<id>`; a viewer's token can read but not write.
+
+**Remote (Streamable HTTP)**, for clients that send headers, such as Claude Code or Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "raizes": {
+      "type": "http",
+      "url": "https://raizes.example.com/mcp",
+      "headers": { "Authorization": "Bearer rz_your_token" }
+    }
+  }
+}
+```
+
+**Claude.ai custom connector**: connectors cannot send an `Authorization` header, so put the
+token in the URL path and leave the OAuth fields empty:
+
+```
+https://raizes.example.com/mcp/rz_your_token
+```
+
+Treat that URL as a password: anyone who has it can read and edit the tree. Delete the token in
+Settings to revoke it. The server never logs it.
+
+**Local (stdio)**, which proxies every tool to the remote instance:
+
+```json
+{
+  "mcpServers": {
+    "raizes": {
+      "command": "node",
+      "args": ["/path/to/Raizes/dist/mcp/stdio.js", "--url", "https://raizes.example.com"],
+      "env": { "RAIZES_TOKEN": "rz_your_token" }
+    }
+  }
+}
+```
+
+Build it first with `npm run build:server`. The package is not on npm.
+
 ## License
 
 AGPL-3.0-only. If you run a modified version for others, share your changes.
